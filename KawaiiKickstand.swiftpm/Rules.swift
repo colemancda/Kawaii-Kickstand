@@ -24,7 +24,7 @@ func driftTier(_ charge: Float, _ seconds: Float) -> Int {
 let lapsToWin = 3
 let countdownSeconds: Float = 3
 
-struct Controls { var steer: Float = 0; var gas = false; var brake = false; var drift = false }
+struct Controls { var steer: Float = 0; var gas = false; var brake = false; var drift = false; var pullBack: Float = 0 }
 
 final class Rider {
     let id: String
@@ -89,6 +89,9 @@ final class Rider {
         referenceDrive.limitAfterImpact(to: speed, top: tuning.top)
     }
 
+    enum Maneuver { case forward, pivot, reverse }
+    private(set) var maneuver = Maneuver.forward
+    var signedSpeed: Float { maneuver == .reverse ? -speed : speed }
     var travel: Float { heading + slip }
 
     /// Race progress in metres, bounded by checkpoint gates so a shortcut cannot jump the standings.
@@ -102,6 +105,44 @@ final class Rider {
         return (Float(laps) + p) * track.length
     }
 
+    /// Brake alone always stops. Pulling back selects reverse; both pedals select a pivot.
+    private func maneuverStep(_ input: Controls, grounded: Bool, groundSpeed: Float, dt: Float) -> Bool {
+        let previous = maneuver
+        let scale = tuning.top / ReferenceDrive.terminalVelocity
+        maneuver = .forward
+        if grounded && input.brake && stun <= 0 && rescue <= 0 && stall <= 0 && crash <= 0 {
+            if input.gas && max(speed, groundSpeed) <= scale {
+                maneuver = .pivot
+            } else if !input.gas && input.pullBack > (previous == .reverse ? 29.0 / 53 : 49.0 / 53)
+                        && (previous == .reverse || max(speed, groundSpeed) <= scale * 5 / 12) {
+                maneuver = .reverse
+            }
+        }
+        guard maneuver != .forward || previous == .reverse else { return false }
+        if previous == .forward {
+            referenceDrive = ReferenceDrive()
+            referenceDrift = ReferenceDrift()
+        }
+        let before = speed
+        switch maneuver {
+        case .pivot:
+            speed = 0
+            heading += steer * tuning.turn * dt
+        case .reverse:
+            speed = min(scale, groundSpeed + (scale * 140 * 140 / (25 * 6000) - groundSpeed * 0.116) * dt * 60)
+            heading -= steer * tuning.turn * (speed / scale) * dt
+        case .forward:
+            speed = 0
+        }
+        heading = wrap(heading, 2 * .pi)
+        acceleration = (speed - before) / dt
+        drifting = false
+        driftHeld = input.drift
+        slip = 0
+        grip = max(0, grip - dt)
+        return true
+    }
+
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
     @discardableResult
     func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true,
@@ -112,6 +153,7 @@ final class Rider {
         let held = input.drift, eligible = !input.brake && shoulder < 0.5 && speed >= driftMinSpeed
         if input.brake { cancelBoosts() }
         if boost <= 0 { boostTier = 0 }
+        if isPlayer && maneuverStep(input, grounded: grounded, groundSpeed: groundSpeed, dt: dt) { return false }
         let charged = driftTier(driftCharge, driftSeconds)
         var hop = false
         var turn = steer
@@ -182,11 +224,11 @@ final class Rider {
         distance = loc.distance
         s = loc.s
         let direction = cos(travel - loc.heading)
-        if loc.distance < track.halfWidth * 0.65 && direction > 0.3 { safeS = loc.s }
+        if maneuver == .forward && loc.distance < track.halfWidth * 0.65 && direction > 0.3 { safeS = loc.s }
         grade = track.slope(loc.s) * direction
         if distance > track.halfWidth + 1.5 { valid = false }
         let progress = wrap(loc.s - track.start, track.length) / track.length
-        let forward = direction > 0, onRoad = distance <= track.halfWidth
+        let forward = maneuver == .forward && direction > 0, onRoad = distance <= track.halfWidth
         if forward && onRoad && nextGate <= 3 && progress >= Float(nextGate) / 4 && progress < Float(nextGate) / 4 + 0.08 { nextGate += 1 }
         if forward && nextGate == 4 && previous > 0.95 && progress < 0.05 && onRoad {
             laps += 1
@@ -196,6 +238,7 @@ final class Rider {
     }
 
     func resetDrive() {
+        maneuver = .forward
         referenceDrive = ReferenceDrive()
         referenceDrift = ReferenceDrift()
         previousPhysicsPosition = nil
