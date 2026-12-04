@@ -1119,6 +1119,18 @@
           ]
         }
       ]
+    },
+    {
+      "model": "assets/hairpin-landmarks.usdz",
+      "placements": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg"
