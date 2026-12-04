@@ -1,0 +1,426 @@
+import Foundation
+import Observation
+import RealityKit
+import GameController
+import simd
+
+enum Phase { case menu, loading, countdown, racing, paused, finished }
+
+/// Values the SwiftUI HUD shows, refreshed a few times a second.
+struct HUDState {
+    var speedKmh = 0
+    var lapTime: Float = 0
+    var place = 1
+    var lap = 1
+    var countdown: String? = nil
+    var launchHint = ""
+    var status = ""
+    var statusRGB: SIMD3<Double>? = nil
+    var dots: [SIMD2<Float>] = []
+    var items: [String] = []
+}
+
+@MainActor
+@Observable
+final class GameModel {
+    // Garage and course choices.
+    var courseID = "meadow"
+    var riderChoice: RiderChoice = .girl
+    var rideID = "bike"
+    var paint = 0
+    var autoAccelerate = false
+
+    var phase: Phase = .menu
+    var hud = HUDState()
+    var resultTitle = ""
+    var resultDetail = ""
+    var loadError: String? = nil
+    var outline: [SIMD2<Float>] = []
+    var world: RaceWorld? = nil
+    private(set) var usingController = false
+
+    // Touch controls write here; a hardware keyboard is read each frame.
+    @ObservationIgnored var touchSteer: Float = 0
+    @ObservationIgnored var touchGas = false
+    @ObservationIgnored var touchBrake = false
+    @ObservationIgnored var touchDrift = false
+
+    @ObservationIgnored private var riders: [Rider] = []
+    @ObservationIgnored private var grid = StartGrid()
+    @ObservationIgnored private var hudClock: Float = 0
+    @ObservationIgnored var subscription: EventSubscription? = nil
+    @ObservationIgnored private var raceGeneration = 0
+    @ObservationIgnored private var itemWorld: RaceItems?
+    @ObservationIgnored private var itemKey = false
+    @ObservationIgnored private var swapKey = false
+    @ObservationIgnored private var controllerState = ControllerInputState()
+    @ObservationIgnored private weak var activeController: GCController?
+
+    /// Poll outside the render loop so Menu can resume a paused game and A can start a race.
+    func pollController() {
+        let connected = GCController.controllers().filter { $0.extendedGamepad != nil }
+        if let activeController, !connected.contains(where: { $0 === activeController }) {
+            self.activeController = nil
+            _ = controllerState.update(connected: false)
+            usingController = false
+        }
+        func sample(_ pad: GCExtendedGamepad) -> ControllerSample {
+            let axis = pad.leftThumbstick.xAxis.value
+            let steer: Float = abs(axis) <= 0.15 ? 0 : copysign((abs(axis) - 0.15) / 0.85, axis)
+            return ControllerSample(steer: steer,
+                                    gas: pad.rightTrigger.value > 0.15,
+                                    brake: pad.leftTrigger.value > 0.15,
+                                    drift: pad.buttonA.isPressed,
+                                    item: pad.buttonX.isPressed,
+                                    swap: pad.buttonY.isPressed,
+                                    menu: pad.buttonMenu.isPressed)
+        }
+        if activeController == nil {
+            activeController = connected.first { $0.extendedGamepad.map { sample($0).isActive } ?? false }
+        }
+        guard let pad = activeController?.extendedGamepad else {
+            _ = controllerState.update(connected: false)
+            usingController = false
+            return
+        }
+        let events = controllerState.update(connected: true, sample: sample(pad))
+        if controllerState.usingController && !usingController {
+            touchSteer = 0; touchGas = false; touchBrake = false; touchDrift = false
+        }
+        usingController = controllerState.usingController
+        if events.menu && (phase == .countdown || phase == .racing || phase == .paused) {
+            togglePause()
+        } else if events.confirm && (phase == .menu || phase == .finished) {
+            start()
+        } else if events.confirm && phase == .paused {
+            togglePause()
+        }
+        if events.item { useItem() }
+        if events.swap { swapItems() }
+    }
+
+    func useItem() {
+        guard phase == .racing, let world else { return }
+        itemWorld?.use(0, brake: readControls().brake, field: riders, world: world)
+    }
+
+    func swapItems() {
+        guard phase == .racing, let player = riders.first, player.items.count == 2 else { return }
+        player.items.swapAt(0, 1)
+    }
+
+    var playerKey: GarageKey { GarageKey(rider: riderChoice, ride: rideID) }
+    var rideOptions: [RideSpec] { rides.filter { riderChoice == .boy || $0.girlModel != nil } }
+
+    func selectRider(_ r: RiderChoice) {
+        riderChoice = r
+        if r == .girl && rides.first(where: { $0.id == rideID })?.girlModel == nil { rideID = "bike" }
+    }
+
+    @ObservationIgnored private lazy var audio = RaceAudio()
+
+    func start() {
+        audio.stop()
+        raceGeneration += 1
+        let generation = raceGeneration
+        phase = .loading
+        loadError = nil
+        subscription?.cancel(); subscription = nil
+        world = nil
+        let player = Rider(id: "player", isPlayer: true, garage: playerKey, paint: playerKey.spec.paintable ? paint : 0)
+        let rivals = rivalGarage(excluding: playerKey).enumerated().map { i, pick in Rider(id: "rival-\(i + 1)", isPlayer: false, garage: pick.0, paint: pick.1) }
+        let field = [player] + rivals
+        Task { @MainActor in
+            do {
+                let world = try await RaceWorld.build(courseID: courseID, garages: field.map { ($0.garage, $0.paint) })
+                guard generation == raceGeneration else { return }
+                setUp(field, world: world)
+            } catch {
+                guard generation == raceGeneration else { return }
+                loadError = "Could not load the race: \(error.localizedDescription)"
+                phase = .menu
+            }
+        }
+    }
+
+    private func setUp(_ field: [Rider], world: RaceWorld) {
+        let track = world.track
+        let lanes: [Float] = [0, 2.6, -2.6, 2.6], behind: [Float] = [0, 1.55, 3.15, 4.75]
+        for (i, r) in field.enumerated() {
+            let spec = r.garage.spec
+            r.tuning.accel *= spec.accel; r.tuning.charge = spec.charge
+            r.tuning.top *= spec.top
+            if !r.isPlayer { r.tuning.top = 26.5 * spec.top; r.tuning.accel = 8.4 * spec.accel }
+            r.lane = lanes[i]; r.homeLane = lanes[i]
+            let p = track.point(track.start - behind[i], lanes[i])
+            r.heading = p.heading; r.s = wrap(track.start - behind[i], track.length); r.safeS = r.s
+        }
+        riders = field
+        itemWorld = RaceItems(world: world, audio: audio)
+        itemKey = false; swapKey = false
+        grid = StartGrid()
+        outline = track.outline()
+        self.world = world
+        phase = .countdown
+    }
+
+    func quitToMenu() {
+        audio.stop()
+        raceGeneration += 1
+        subscription?.cancel(); subscription = nil
+        world = nil
+        itemWorld = nil
+        phase = .menu
+    }
+
+    func togglePause() {
+        guard let world else { return }
+        if phase == .racing || phase == .countdown {
+            audio.stop()
+            phase = .paused
+            for r in world.riders { setMode(r.body, .kinematic); r.velocity = .zero }
+        } else if phase == .paused {
+            for r in world.riders { setMode(r.body, .dynamic) }
+            phase = grid.countdown > 0 ? .countdown : .racing
+        }
+    }
+
+    private func setMode(_ e: Entity, _ mode: PhysicsBodyMode) {
+        guard var p = e.components[PhysicsBodyComponent.self] else { return }
+        p.mode = mode; e.components.set(p)
+    }
+
+    private func readControls() -> Controls {
+        let pad = controllerState.sample
+        var c = usingController
+            ? Controls(steer: pad.steer, gas: pad.gas, brake: pad.brake, drift: pad.drift)
+            : Controls(steer: touchSteer, gas: touchGas, brake: touchBrake, drift: touchDrift)
+        if let kb = GCKeyboard.coalesced?.keyboardInput {
+            func down(_ k: GCKeyCode) -> Bool { kb.button(forKeyCode: k)?.isPressed ?? false }
+            if down(.leftArrow) || down(.keyA) { c.steer -= 1 }
+            if down(.rightArrow) || down(.keyD) { c.steer += 1 }
+            c.gas = c.gas || down(.upArrow) || down(.keyW)
+            c.brake = c.brake || down(.downArrow) || down(.keyS)
+            c.drift = c.drift || down(.spacebar)
+        }
+        c.steer = clampf(c.steer, -1, 1)
+        return c
+    }
+
+    /// One frame: rules set speed and heading, RealityKit physics moves the bodies.
+    func tick(_ frame: Float) {
+        guard let world, phase == .countdown || phase == .racing || phase == .finished else { return }
+        for waterfall in world.waterfalls { waterfall.update(frame) }
+        let dt = min(frame, 1 / 30)
+        let track = world.track
+        let input = readControls()
+
+        if phase == .countdown {
+            if let launch = grid.tick(gas: input.gas, dt: dt) {
+                if launch > 0 { riders[0].boost = launch; riders[0].boostTier = 1 }
+                if launch < 0 { riders[0].stall = -launch }
+                phase = .racing
+            }
+            for (r, e) in zip(riders, world.riders) {
+                var v = e.velocity; v.x = 0; v.z = 0; e.velocity = v
+                e.facing.orientation = simd_quatf(angle: -r.heading, axis: [0, 1, 0])
+            }
+            updateView(world, dt: dt, input: input)
+            return
+        }
+        grid.notice = max(0, grid.notice - dt)
+        if phase == .racing {
+            if let kb = GCKeyboard.coalesced?.keyboardInput {
+                let e = kb.button(forKeyCode: .keyE)?.isPressed ?? false
+                let q = kb.button(forKeyCode: .keyQ)?.isPressed ?? false
+                if e && !itemKey { useItem() }; if q && !swapKey { swapItems() }
+                itemKey = e; swapKey = q
+            }
+            itemWorld?.tick(dt, field: riders, world: world)
+        }
+
+        for (i, (r, e)) in zip(riders, world.riders).enumerated() {
+            let pos = e.body.position(relativeTo: nil)
+            if phase == .racing && r.finishTime == nil { r.elapsed += dt; r.lapTime += dt }
+            r.rescue = max(0, r.rescue - dt)
+            r.stun = max(0,r.stun-dt); r.crash = max(0,r.crash-dt)
+
+            // Rainbow Road: off the deck, physics lets the rider fall until it is set back on track.
+            if r.falling > 0 {
+                r.falling -= dt
+                if r.falling <= 0 { respawn(r, e, track: track) }
+                continue
+            }
+            let loc = track.locate(pos.x, pos.z)
+            r.observe(loc, track: track)
+            if track.falls && loc.distance > track.halfWidth + RiderEntity.radius {
+                r.falling = track.fallDelay; r.resetDrive()
+                var v = e.velocity; v.x *= 0.53; v.z *= 0.53; e.velocity = v
+                continue
+            }
+            if !track.falls && (loc.distance > track.halfWidth + 19 || pos.y < loc.y - 25) { respawn(r, e, track: track); continue }
+
+            let off = loc.distance > track.halfWidth
+            var c = r.isPlayer ? input : aiControls(r, position: pos, track: track, others: riders)
+            if r.isPlayer && autoAccelerate && !c.brake { c.gas = true }
+            if r.finishTime != nil || phase == .finished { c = Controls(steer: 0, gas: false, brake: !r.isPlayer || r.finishTime != nil, drift: false) }
+            if r.stall > 0 { r.stall -= dt; c.gas = false }
+            if r.stun > 0 { c.gas = false; c.drift = false; c.steer *= 0.52 }
+
+            // A rail or wall the physics body ran into slows the rider to its real speed.
+            let actual = simd_length(SIMD2(e.velocity.x, e.velocity.z))
+            if r.speed > 6 && actual < r.speed * 0.6 && r.rescue <= 0 {
+                if r.isPlayer && phase == .racing { audio.play(.bump) }
+                r.speed = actual
+            }
+
+            let wasBoosting = r.boost > 0
+            r.drive(c, dt: dt, off: off)
+            if r.isPlayer && phase == .racing && !wasBoosting && r.boost > 0 { audio.play(.driftBoost) }
+            var v = e.velocity
+            let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
+            v.x = sin(r.travel) * horizontal
+            v.z = -cos(r.travel) * horizontal
+            e.velocity = v
+            e.facing.orientation = simd_quatf(angle: -r.heading, axis: [0, 1, 0])
+            r.wheelTravel += r.speed * dt
+
+            if r.laps >= lapsToWin && r.finishTime == nil {
+                r.finishTime = r.elapsed
+                if phase == .racing { finish(winner: i) }
+            }
+        }
+        updateView(world, dt: dt, input: input)
+    }
+
+    private func respawn(_ r: Rider, _ e: RiderEntity, track: Track) {
+        let s = wrap(r.safeS - 4, track.length)
+        let p = track.point(s)
+        r.resetDrive(); r.heading = p.heading; r.s = s; r.falling = 0; r.rescue = 1
+        e.place(at: p.position + [0, 0.3, 0], heading: p.heading)
+    }
+
+    private func finish(winner: Int) {
+        phase = .finished
+        audio.play(.finish)
+        let place = standings().firstIndex { $0 === riders[0] }.map { $0 + 1 } ?? 4
+        if winner == 0 {
+            resultTitle = "You win!"
+            resultDetail = "Three laps in \(formatTime(riders[0].elapsed))."
+        } else {
+            resultTitle = "Rival wins."
+            resultDetail = "Position \(place) of 4 when the winner finished."
+        }
+    }
+
+    private func standings() -> [Rider] {
+        guard let track = world?.track else { return riders }
+        return riders.sorted { a, b in
+            if let fa = a.finishTime, let fb = b.finishTime { return fa < fb }
+            if a.finishTime != nil { return true }
+            if b.finishTime != nil { return false }
+            return a.progress(track) > b.progress(track)
+        }
+    }
+
+    private func updateView(_ world: RaceWorld, dt: Float, input: Controls) {
+        let track = world.track
+        for (r, e) in zip(riders, world.riders) {
+            let lean = (-r.steer * r.tuning.lean + r.slip * 0.28) * min(r.speed / 12, 1)
+            let pitchAhead = track.slope(r.s) * cos(r.travel - track.point(r.s).heading)
+            let weight = clampf(r.acceleration * 0.008, -0.07, 0.06)
+            e.bank.orientation = simd_quatf(angle: -r.slip * 0.6, axis: [0, 1, 0])
+                * simd_quatf(angle: atan(pitchAhead) + weight, axis: [1, 0, 0])
+                * simd_quatf(angle: lean, axis: [0, 0, 1])
+            if r.falling > 0 {
+                let t = 1 - r.falling / track.fallDelay
+                e.bank.orientation *= simd_quatf(angle: 5*t, axis: [0.8,0.2,0.56])
+            } else if r.crash > 0 {
+                let t = 1 - r.crash / 0.65
+                e.bank.orientation *= simd_quatf(angle: 2 * .pi * t, axis: [0,1,0])
+                e.bank.position.y = 0.32 * sin(.pi * t)
+            } else { e.bank.position.y = 0 }
+            e.spinWheels(travel: r.wheelTravel)
+        }
+
+        let playerRider = riders[0]
+        var tireContact: SIMD3<Float>?
+        if phase == .racing && playerRider.drifting && playerRider.falling <= 0 &&
+            playerRider.rescue <= 0 && playerRider.stun <= 0 {
+            let ride = world.riders[0]
+            let rear = ride.wheels.first { $0.entity.name == "RearWheel" }?.entity
+            let axle = rear?.position(relativeTo: world.root) ??
+                ride.facing.convert(position: [0, 0, 0.65], to: world.root)
+            let surface = track.locate(axle.x, axle.z)
+            if surface.distance <= track.halfWidth {
+                tireContact = [axle.x, surface.y + 0.09, axle.z]
+            }
+        }
+        world.driftTrail.update(dt: dt, contact: tireContact)
+
+        // Chase camera behind the player; wider and higher on the grid.
+        let player = riders[0], body = world.riders[0].body.position(relativeTo: nil)
+        let heading = player.heading + player.slip * 0.8
+        let f = min(1, player.speed / 36)
+        let fwd = SIMD3<Float>(sin(heading), 0, -cos(heading))
+        let onGrid = phase == .countdown
+        let follow: Float = onGrid ? 10.8 : 4.55 + f * 1.25 + ((player.boost > 0 || player.turbo > 0) ? 0.85 : 0)
+        var eye = body - fwd * follow + [0, onGrid ? 4.6 : 2.35 + f * 0.25, 0]
+        eye.y = max(eye.y, track.locate(eye.x, eye.z).y + 1.55)
+        let lookOffset = fwd * (onGrid ? 0.6 : 4.8 + 3 * f) + [0, 1.05, 0]
+        let camera = world.camera
+        let anchor = world.riders[0].body
+        if player.falling > 0 {
+            if camera.parent !== world.root {
+                camera.setParent(world.root, preservingWorldTransform: true)
+            }
+            camera.look(at: body + lookOffset, from: camera.position, relativeTo: world.root)
+        } else {
+            let offset = eye - body
+            // Share the physics translation with the bike, easing only the boom.
+            let oldOffset = camera.position
+            let snap = camera.parent !== anchor || oldOffset == .zero
+            if camera.parent !== anchor { camera.setParent(anchor) }
+            let eased = snap ? offset : simd_mix(oldOffset, offset, SIMD3(repeating: 1 - exp(-13 * dt)))
+            camera.look(at: lookOffset, from: eased, relativeTo: anchor)
+        }
+        world.sky.position = camera.position(relativeTo: world.root)
+
+        hudClock -= dt
+        guard hudClock <= 0 else { return }
+        hudClock = 0.08
+        var h = HUDState()
+        h.speedKmh = Int((player.speed * 3.6).rounded())
+        h.lapTime = player.lapTime
+        h.place = (standings().firstIndex { $0 === player } ?? 0) + 1
+        h.lap = min(lapsToWin, player.laps + 1)
+        if phase == .countdown {
+            h.countdown = "\(Int(ceil(grid.countdown - 1e-6)))"
+            let early = (grid.pressAt ?? 0) > rocketEarly
+            let ready = grid.countdown <= rocketEarly && grid.countdown >= rocketLate
+            h.launchHint = early ? "TOO EARLY · RELEASE GAS" : ready ? "PRESS AND HOLD GAS" : grid.countdown > rocketEarly ? "WAIT FOR 2" : "RACE START"
+        } else if grid.notice > 0 {
+            h.countdown = "GO!"
+            h.launchHint = grid.launch == "boost" ? "ROCKET START" : grid.launch == "stall" ? "BURNOUT · TOO EARLY" : "NORMAL START"
+        }
+        let tier = driftTier(player.driftCharge, player.driftSeconds)
+        let off = player.distance > track.halfWidth
+        if player.falling > 0 { h.status = "OFF THE EDGE · RETURNING" }
+        else if player.rescue > 0 { h.status = "BACK ON TRACK" }
+        else if player.boost > 0 { h.status = off ? "RUNOFF · DRIFT BOOST" : (player.boostTier > 0 ? driftTiers[player.boostTier - 1].name : "BOOST"); h.statusRGB = player.boostTier > 0 ? driftTiers[player.boostTier - 1].rgb : nil }
+        else if tier > 0 && player.drifting { h.status = "\(driftTiers[tier - 1].name) READY · RELEASE DRIFT"; h.statusRGB = driftTiers[tier - 1].rgb }
+        else if player.drifting { h.status = "DRIFTING · CHARGING BOOST" }
+        else if off { h.status = "RUNOFF · GRIP REDUCED" }
+        else if !player.valid { h.status = "LAP INVALID · REJOIN TRACK" }
+        if let itemWorld, itemWorld.noteTime > 0, h.status.isEmpty { h.status = itemWorld.note }
+        h.items = player.items.map(\.label)
+        h.dots = world.riders.map { let p = $0.body.position(relativeTo: nil); return SIMD2(p.x, p.z) }
+        hud = h
+    }
+}
+
+func formatTime(_ t: Float) -> String {
+    let total = max(0, t)
+    let m = Int(total / 60), s = total - Float(m * 60)
+    return String(format: "%02d:%05.2f", m, s)
+}
