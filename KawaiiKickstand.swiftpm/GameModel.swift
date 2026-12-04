@@ -297,13 +297,23 @@ final class GameModel {
 
             let wasBoosting = r.isBoosting
             var grounded = false
-            if r.usesReferenceDrive && (c.drift || r.driftHeld) {
+            var frontShoulder: Float = 0, rearShoulder: Float = 0
+            if r.usesReferenceDrive {
                 let origin = pos + SIMD3<Float>(0, RiderEntity.radius, 0)
                 let hit = world.root.scene?.raycast(origin: origin, direction: [0, -1, 0],
                     length: RiderEntity.radius + 0.05, query: .nearest, mask: Groups.course, relativeTo: world.root).first
                 grounded = (hit?.normal.y ?? 0) > 0.6
+                if grounded && !track.falls && abs(loc.distance - track.halfWidth) < max(simd_length(e.frontAxle), simd_length(e.rearAxle)) + 0.2 {
+                    let right = SIMD2(cos(r.heading), sin(r.heading))
+                    frontShoulder = track.shoulderCoverage(at: e.facing.convert(position: e.frontAxle, to: world.root), right: right)
+                    rearShoulder = track.shoulderCoverage(at: e.facing.convert(position: e.rearAxle, to: world.root), right: right)
+                } else if grounded && !track.falls && off {
+                    frontShoulder = 1
+                    rearShoulder = 1
+                }
             }
-            let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded)
+            let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded,
+                              frontShoulder: frontShoulder, rearShoulder: rearShoulder)
             if r.isPlayer && phase == .racing && !wasBoosting && r.isBoosting { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
