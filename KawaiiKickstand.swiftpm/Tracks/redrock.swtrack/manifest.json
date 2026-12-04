@@ -1094,6 +1094,19 @@
           ]
         }
       ]
+    },
+    {
+      "model": "assets/sandstone-arch.usdz",
+      "placements": [
+        {
+          "position": [
+            -137.042,
+            54.946,
+            -41.877
+          ],
+          "rotationY": 0.19148
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg",
