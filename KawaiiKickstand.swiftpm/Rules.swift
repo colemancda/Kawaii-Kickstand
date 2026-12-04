@@ -56,6 +56,25 @@ final class Rider {
     private(set) var referenceDrift = ReferenceDrift()
     var usesReferenceDrive: Bool { isPlayer && garage.ride == "bike" }
 
+    var referenceEffect: ReferenceDrive.Boost? { referenceDrive.effect }
+    var isBoosting: Bool { boost > 0 || turbo > 0 || referenceEffect != nil }
+
+    func useTurbo() {
+        if usesReferenceDrive { referenceDrive.activate(.turbo) }
+        else { turbo = 1.25 }
+    }
+
+    func rocketStart(duration: Float) {
+        if usesReferenceDrive { referenceDrive.activate(.rocket) }
+        else { boost = duration; boostTier = 1 }
+    }
+
+    func cancelBoosts() {
+        referenceDrive.cancelBoost()
+        boost = 0
+        turbo = 0
+    }
+
     func slowAfterImpact(to limit: Float) {
         speed = min(speed, limit)
         referenceDrive.limitAfterImpact(to: speed, top: tuning.top)
@@ -80,13 +99,13 @@ final class Rider {
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
         let held = input.drift, eligible = !input.brake && !off && speed >= driftMinSpeed
-        if input.brake { boost = 0; turbo = 0 }
+        if input.brake { cancelBoosts() }
         if boost <= 0 { boostTier = 0 }
         let charged = driftTier(driftCharge, driftSeconds)
         var hop = false
         var turn = steer
         if usesReferenceDrive {
-            let available = !input.brake && stun <= 0 && crash <= 0 && rescue <= 0 && boost <= 0 && turbo <= 0
+            let available = !input.brake && stun <= 0 && crash <= 0 && rescue <= 0 && !isBoosting
             let action = referenceDrift.update(pressed: held, steer: input.steer, grounded: grounded,
                                                canHop: available, canSlide: eligible)
             hop = action == .hop
@@ -95,7 +114,7 @@ final class Rider {
                 let side = referenceDrift.direction
                 turn = side * (0.75 + 0.25 * steer * side)
             }
-            if action == .miniTurbo { boost = 31.0 / 60; boostTier = 1 }
+            if action == .miniTurbo { referenceDrive.activate(.mini) }
         } else {
             if driftHeld && !held && !input.brake && (eligible || off) && charged > 0 && boost <= 0 && turbo <= 0 {
                 boost = driftTiers[charged - 1].duration; boostTier = charged
@@ -111,7 +130,7 @@ final class Rider {
             driftSeconds += dt
             driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
-        let turboOn = turbo > 0, boosting = boost > 0 || turboOn
+        let turboOn = turbo > 0, boosting = isBoosting || referenceDrive.boostPower > 0
         let maxSpeed = off ? t.gravel : t.top
         let accel: Float
         if usesReferenceDrive {
@@ -207,6 +226,41 @@ struct StartGrid {
     var pressAt: Float? = nil
     var launch: String? = nil
     var notice: Float = 0
+
+    private var revs: Float = 0
+    private var armed = false
+    private var overRevved = false
+    private var ticksLeft = 180
+    var rocketWindowOpen: Bool { ticksLeft > 0 && ticksLeft <= 8 }
+
+    /// Fit the eight-update GP launch window to the final beat of our countdown.
+    mutating func tickReference(gas: Bool) -> Float? {
+        if gas {
+            if pressAt == nil {
+                armed = rocketWindowOpen
+                pressAt = countdown
+            }
+            for (band, increment) in ReferenceDrive.increments.enumerated() {
+                let lower = Float(band * 32)
+                if revs >= lower && revs < lower + 32 { revs += increment * (band < 6 ? 3 : 2.5) }
+            }
+            revs = min(320, revs)
+            if rocketWindowOpen && revs >= 288 && !armed { overRevved = true }
+        } else {
+            pressAt = nil
+            armed = false
+            revs = max(0, revs - 5)
+            if revs <= 224 { overRevved = false }
+        }
+        ticksLeft -= 1
+        countdown = Float(ticksLeft) / 60
+        guard ticksLeft == 0 else { return nil }
+        notice = 1.05
+        if armed { launch = "boost"; return 80.0 / 60 }
+        if overRevved { launch = "stall"; return -0.85 }
+        launch = "normal"
+        return 0
+    }
 
     mutating func tick(gas: Bool, dt: Float) -> Float? {
         if gas && pressAt == nil { pressAt = countdown }
