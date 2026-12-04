@@ -282,7 +282,7 @@ final class GameModel {
             let actual = simd_length(SIMD2(e.velocity.x, e.velocity.z))
             if r.speed > 6 && actual < r.speed * 0.6 && r.rescue <= 0 {
                 if r.isPlayer && phase == .racing { audio.play(.bump) }
-                r.speed = actual
+                r.slowAfterImpact(to: actual)
             }
 
             if phase == .racing, r.finishTime == nil, !c.brake, r.stun <= 0,
@@ -295,7 +295,7 @@ final class GameModel {
             r.previousPhysicsPosition = pos
 
             let wasBoosting = r.boost > 0
-            r.drive(c, dt: dt, off: off)
+            r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade))
             if r.isPlayer && phase == .racing && !wasBoosting && r.boost > 0 { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
