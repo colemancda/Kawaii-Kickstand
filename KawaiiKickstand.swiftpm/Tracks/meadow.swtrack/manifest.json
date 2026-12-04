@@ -1038,12 +1038,12 @@
       "placements": [
         {
           "position": [
-            -170.4551,
-            1.402,
-            116.0177
+            -234,
+            19.8,
+            199
           ],
-          "rotationY": 2.50628,
-          "scale": 1.00436
+          "rotationY": 1.57,
+          "scale": 2.35
         },
         {
           "position": [
@@ -1076,6 +1076,18 @@
             0,
             0,
             0
+          ]
+        }
+      ]
+    },
+    {
+      "model": "assets/windmill-shelf.usdz",
+      "placements": [
+        {
+          "position": [
+            -234,
+            0,
+            199
           ]
         }
       ]
