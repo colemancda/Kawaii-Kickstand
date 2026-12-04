@@ -1107,6 +1107,18 @@
           "rotationY": 0.19148
         }
       ]
+    },
+    {
+      "model": "assets/canyon-walls.usdz",
+      "placements": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg",
