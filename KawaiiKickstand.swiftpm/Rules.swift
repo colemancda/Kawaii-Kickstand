@@ -23,7 +23,6 @@ func driftTier(_ charge: Float, _ seconds: Float) -> Int {
 
 let lapsToWin = 3
 let countdownSeconds: Float = 3
-let maxLaunchBoost: Float = 1.40, rocketIdeal: Float = 1.73, rocketEarly: Float = 1.97, rocketLate: Float = 1.12
 
 struct Controls { var steer: Float = 0; var gas = false; var brake = false; var drift = false }
 
@@ -51,21 +50,31 @@ final class Rider {
 
     init(id: String, isPlayer: Bool, garage: GarageKey, paint: Int) {
         self.id = id; self.isPlayer = isPlayer; self.garage = garage; self.paint = paint
+        let spec = garage.spec
+        accelerationScale = spec.accel / 0.96 // The pink bike defines the baseline curve.
+        tuning.charge = spec.charge
+        tuning.top = (isPlayer ? tuning.top : 26.5) * spec.top
+        if isPlayer {
+            tuning.turn *= spec.steeringScale
+            tuning.gravel = spec.runoffSpeed
+        } else {
+            tuning.accel = 8.4 * spec.accel
+        }
     }
     private var referenceDrive = ReferenceDrive()
+    private let accelerationScale: Float
     private(set) var referenceDrift = ReferenceDrift()
-    var usesReferenceDrive: Bool { isPlayer && garage.ride == "bike" }
 
     var referenceEffect: ReferenceDrive.Boost? { referenceDrive.effect }
     var isBoosting: Bool { boost > 0 || turbo > 0 || referenceEffect != nil }
 
     func useTurbo() {
-        if usesReferenceDrive { referenceDrive.activate(.turbo) }
+        if isPlayer { referenceDrive.activate(.turbo) }
         else { turbo = 1.25 }
     }
 
     func rocketStart(duration: Float) {
-        if usesReferenceDrive { referenceDrive.activate(.rocket) }
+        if isPlayer { referenceDrive.activate(.rocket) }
         else { boost = duration; boostTier = 1 }
     }
 
@@ -99,17 +108,17 @@ final class Rider {
                frontShoulder: Float = 0, rearShoulder: Float = 0) -> Bool {
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
-        let shoulder: Float = usesReferenceDrive ? (0.35 * frontShoulder + 0.65 * rearShoulder) : (off ? 1 : 0)
+        let shoulder: Float = isPlayer ? (0.35 * frontShoulder + 0.65 * rearShoulder) : (off ? 1 : 0)
         let held = input.drift, eligible = !input.brake && shoulder < 0.5 && speed >= driftMinSpeed
         if input.brake { cancelBoosts() }
         if boost <= 0 { boostTier = 0 }
         let charged = driftTier(driftCharge, driftSeconds)
         var hop = false
         var turn = steer
-        if usesReferenceDrive {
+        if isPlayer {
             let available = !input.brake && stun <= 0 && crash <= 0 && rescue <= 0 && !isBoosting
             let action = referenceDrift.update(pressed: held, steer: input.steer, grounded: grounded,
-                                               canHop: available, canSlide: eligible)
+                                               canHop: available, canSlide: eligible, chargeRate: t.charge)
             hop = action == .hop
             drifting = referenceDrift.sliding
             if drifting {
@@ -128,29 +137,29 @@ final class Rider {
         let gripping = grip > 0 && shoulder < 1
         slip += (targetSlip - slip) * (1 - exp(-(drifting ? 5 : gripping ? 13 : 8) * dt))
         if !drifting && abs(slip) < 0.001 { slip = 0 }
-        if drifting && !usesReferenceDrive {
+        if drifting && !isPlayer {
             driftSeconds += dt
             driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
         let turboOn = turbo > 0, boosting = isBoosting || referenceDrive.boostPower > 0
         let maxSpeed = t.top + (t.gravel - t.top) * shoulder
         let accel: Float
-        if usesReferenceDrive {
+        if isPlayer {
             // Ground contact can change motion independently of the throttle setting.
             let next = referenceDrive.step(gas: input.gas, brake: input.brake, grade: grade,
-                                           groundSpeed: min(speed, groundSpeed), top: maxSpeed, turn: grounded ? turn : 0, drifting: drifting)
+                                           groundSpeed: min(speed, groundSpeed), top: maxSpeed, accelerationScale: accelerationScale, turn: grounded ? turn : 0, drifting: drifting)
             accel = (next - speed) / dt
         } else {
             accel = input.brake ? -t.brake : input.gas ? t.accel * (1 - 0.58 * clampf(speed / maxSpeed, 0, 1)) : -2.8
         }
         let drag: Float = drifting ? 3.1 * abs(steer) : 0
-        let hill: Float = usesReferenceDrive ? 0 : -grade * (input.brake ? 3 : 8.5)
+        let hill: Float = isPlayer ? 0 : -grade * (input.brake ? 3 : 8.5)
         let regain: Float = (!boosting && speed > maxSpeed) ? 8 * (1 - shoulder) : 0
         let targetMax = maxSpeed + (boosting ? (8 - 4 * shoulder) : 0)
         let tierForce = boostTier > 0 ? driftTiers[boostTier - 1].force : 1
         let boostForce = (turboOn ? 10.5 : boost > 0 ? t.boostAccel * tierForce : 0) * (1 - 0.42 * shoulder)
         let before = speed
-        if !usesReferenceDrive && off && speed > targetMax {
+        if !isPlayer && off && speed > targetMax {
             let slow = 3 + (speed - targetMax) * 2.1
             speed = input.brake ? max(0, speed - (slow + t.brake) * dt) : max(targetMax, speed - slow * dt)
         } else {
@@ -159,7 +168,7 @@ final class Rider {
         acceleration = (speed - before) / max(dt, 1e-4)
         boost = max(0, boost - dt); turbo = max(0, turbo - dt); grip = max(0, grip - dt)
         var yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1 + 0.24 * (1 - shoulder) : 1)
-        if usesReferenceDrive {
+        if isPlayer {
             let steeringGain: Float = input.brake ? 1.38 : abs(turn) >= 45.0 / 53.0 ? 1.40 : 1.25
             yawGain *= steeringGain * (1 - 0.30 * frontShoulder) * (grounded ? 1 : 0.5)
         }
@@ -226,7 +235,7 @@ func aiControls(_ ai: Rider, position: SIMD3<Float>, track: Track, others: [Ride
     return c
 }
 
-/// Countdown and Rocket Start: hold gas close to "2" for a launch boost; too early stalls.
+/// Three-second grid countdown and timed throttle launch.
 struct StartGrid {
     var countdown: Float = countdownSeconds
     var pressAt: Float? = nil
@@ -268,18 +277,4 @@ struct StartGrid {
         return 0
     }
 
-    mutating func tick(gas: Bool, dt: Float) -> Float? {
-        if gas && pressAt == nil { pressAt = countdown }
-        if !gas { pressAt = nil }
-        countdown = max(0, countdown - dt)
-        guard countdown <= 1e-6 else { return nil }
-        countdown = 0
-        guard let start = pressAt else { launch = "normal"; notice = 1.05; return 0 }
-        if start > rocketEarly { launch = "stall"; notice = 1.05; return -0.85 }
-        if start < rocketLate { launch = "normal"; notice = 1.05; return 0 }
-        let span = start >= rocketIdeal ? rocketEarly - rocketIdeal : rocketIdeal - rocketLate
-        let duration = maxLaunchBoost * (1 - 0.80 * abs(start - rocketIdeal) / span)
-        launch = "boost"; notice = max(1.05, duration)
-        return duration
-    }
 }
