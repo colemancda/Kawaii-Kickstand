@@ -196,6 +196,8 @@ struct MenuCard: View {
                     HStack { Text("Start race").fontWeight(.heavy); Spacer(); Image(systemName: "arrow.right") }
                         .padding(14).frame(maxWidth: .infinity).foregroundStyle(.black).background(lime, in: RoundedRectangle(cornerRadius: 8))
                 }
+                Text("Tap gas three times in quick succession to accelerate faster. Time the taps during a red or blue ball hit to recover with speed.")
+                    .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
                 Text("At low speed, hold gas and brake to pivot with steering. Reverse by sliding Brake down, holding R, or holding LT and pulling the stick back.")
                     .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
                 Text("Controller: Left stick steer · RT gas · LT brake · A drift/start · X item · Y swap · Menu pause")
