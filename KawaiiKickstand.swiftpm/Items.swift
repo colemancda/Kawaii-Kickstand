@@ -33,20 +33,33 @@ import UIKit
     let audio: RaceAudio
     var random: (Int) -> Int = { Int.random(in: 0..<$0) }
 
-    init(world: RaceWorld, audio: RaceAudio) {
+    init(world: RaceWorld, audio: RaceAudio) async throws {
         self.audio = audio
-        var face = UnlitMaterial(color: .systemTeal)
-        if let url = resourceURL("item-box","png"), let texture = try? TextureResource.load(contentsOf: url) {
-            face.color = .init(tint: .white, texture: .init(texture))
-        }
-        let crate = ToyProps.make(nil, crateMaterial: face)
+        let crate = try await ToyProps.load("Pickup Crate", extent: 1)
         for data in world.track.file.itemBoxes where data.at.count == 3 {
             let at = SIMD3(data.at[0],data.at[1],data.at[2])
             let root = crate.clone(recursive: true)
             root.position = at + [0,0.85,0]; world.root.addChild(root)
             boxes.append(Box(root: root, at: at))
         }
-        for item in RaceItem.allCases { models[item] = ToyProps.make(item, crateMaterial: face) }
+        for item in RaceItem.allCases where item.base == item && item != .duo && item != .trio {
+            let model = try await ToyProps.load(item.rawValue, extent: item == .crate ? 1.55 : 1,
+                                                bottom: item == .crate || item == .cone ? -0.34 : nil)
+            if item == .crate {
+                let trap = Entity()
+                let disguise = crate.clone(recursive: true)
+                disguise.name = "disguise"
+                disguise.orientation = simd_quatf(angle: .pi - 0.10, axis: [0, 0, 1])
+                trap.addChild(disguise)
+                disguise.position.y = -0.34 - disguise.visualBounds(relativeTo: trap).min.y
+                model.name = "surprise"
+                model.isEnabled = false
+                trap.addChild(model)
+                models[item] = trap
+            } else {
+                models[item] = model
+            }
+        }
     }
 
     func clearActors() {
@@ -66,7 +79,8 @@ import UIKit
     }
 
     func spawn(_ item: RaceItem, owner: Int, motion: Motion, position: SIMD3<Float>, world: RaceWorld) -> Actor {
-        let entity = models[item]!.clone(recursive: true)
+        let model = item == .duo || item == .trio ? RaceItem.turbo : item.base
+        let entity = models[model]!.clone(recursive: true)
         entity.position = position
         world.root.addChild(entity)
         let actor = Actor(entity,item,owner: owner,motion: motion)
@@ -113,6 +127,17 @@ import UIKit
                 actor.slot = item == .spill ? i+1 : i
                 attach(actor, field: field, world: world)
             }
+        }
+        let usedProp: RaceItem
+        switch item {
+        case .turbo, .duo, .trio: usedProp = .turbo
+        default: usedProp = item
+        }
+        if [.turbo, .storm, .flask].contains(usedProp), let prop = models[usedProp]?.clone(recursive: true) {
+            prop.scale = SIMD3(repeating: 0.68)
+            prop.position = [0, 1.4, 0.72]
+            world.riders[owner].facing.addChild(prop)
+            trail.append((prop, tickNumber + 30))
         }
         if owner == 0 { note = item.label; noteTime = 1.2 }
     }
@@ -297,7 +322,10 @@ import UIKit
             a.struck.insert(j)
             if a.kind == .blue && j != a.target { continue }
             if a.kind == .crate {
-                a.motion = .opening; a.ticks = 0; a.entity.findEntity(named:"surprise")?.isEnabled = true
+                a.motion = .opening
+                a.ticks = 0
+                a.entity.findEntity(named: "disguise")?.isEnabled = false
+                a.entity.findEntity(named: "surprise")?.isEnabled = true
             } else { a.spent = true }
             break
         }
