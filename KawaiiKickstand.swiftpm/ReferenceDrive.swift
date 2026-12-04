@@ -4,11 +4,46 @@ import Foundation
 /// Internal throttle units and measured horizontal speed have different scales.
 struct ReferenceDrive {
     static let limit: Float = 320
-    private static let increments: [Float] = [2, 2, 2, 1.6, 1.4, 1.2, 1, 0.8, 0.6, 0.4]
+    static let increments: [Float] = [2, 2, 2, 1.6, 1.4, 1.2, 1, 0.8, 0.6, 0.4]
     private static let friction: Float = 0.12 * 5800
     private static let terminalVelocity = limit * limit / (25 * friction)
 
     private(set) var throttleSpeed: Float = 0
+    enum Boost { case mini, turbo, rocket }
+    private(set) var effect: Boost?
+    private var remainingTicks = 0
+    private(set) var boostPower: Float = 0
+
+    mutating func activate(_ boost: Boost) {
+        effect = boost
+        remainingTicks = boost == .mini ? 31 : 80
+        boostPower = 0
+    }
+
+    mutating func cancelBoost() {
+        effect = nil
+        remainingTicks = 0
+        boostPower = 0
+    }
+
+    private mutating func stepBoost() {
+        switch effect {
+        case .mini:
+            boostPower += (580 - boostPower) * 0.2
+            remainingTicks -= 1
+            if remainingTicks == 0 { effect = nil }
+        case .turbo, .rocket:
+            throttleSpeed = Self.limit
+            remainingTicks = max(0, remainingTicks - 1)
+            if remainingTicks > 0 { boostPower += (400 - boostPower) * 0.5 }
+            else { boostPower *= 0.9 }
+            if boostPower <= 1 { cancelBoost() }
+        case nil:
+            boostPower *= 0.99
+            if boostPower < 0.001 { boostPower = 0 }
+        }
+    }
+
     private var previousGroundSpeed: Float = 0
     private var brakePressure: Float = 0
 
@@ -42,10 +77,11 @@ struct ReferenceDrive {
         }
         previousGroundSpeed = groundSpeed
 
+        stepBoost()
         let fraction = throttleSpeed / Self.limit
-        let target = top * fraction * fraction
+        let target = top * (fraction * fraction + boostPower * 25 / (Self.limit * Self.limit))
         let next = groundSpeed + (target - groundSpeed) * (Self.friction / 6000)
-        if throttleSpeed == 0 && next / top * Self.terminalVelocity <= 0.08 { return 0 }
+        if throttleSpeed == 0 && boostPower == 0 && next / top * Self.terminalVelocity <= 0.08 { return 0 }
         return next
     }
 }
