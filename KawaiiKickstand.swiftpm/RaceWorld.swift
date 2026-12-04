@@ -32,8 +32,10 @@ final class RiderEntity {
         for wheel in spec.wheels {
             if let e = model.findEntity(named: wheel.name) { wheels.append((e, e.orientation, wheel.radius)) }
         }
-        if let front = model.findEntity(named: "FrontWheel"), let rear = model.findEntity(named: "RearWheel") {
+        if let front = model.findEntity(named: "FrontWheel") {
             frontAxle = front.position(relativeTo: facing)
+        }
+        if let rear = model.findEntity(named: "RearWheel") {
             rearAxle = rear.position(relativeTo: facing)
         }
         if spec.paintable, let color = paintOptions[paint].color, let panels = model.findEntity(named: "PaintPanels") {
