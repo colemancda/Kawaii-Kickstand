@@ -9,10 +9,53 @@ struct ReferenceDrive {
     static let terminalVelocity = limit * limit / (25 * friction)
 
     private(set) var throttleSpeed: Float = 0
+    private var pedalDown = false
+    private var pedalTicks = 0
+    private var qualifyingPhases = 0
+    private(set) var comboTicks = 0
+
+    /// Five alternating press/release phases qualify on their second update.
+    mutating func samplePedal(_ down: Bool) {
+        if comboTicks > 0 {
+            comboTicks -= 1
+            return
+        }
+        if down != pedalDown {
+            if !(2...8).contains(pedalTicks) { qualifyingPhases = 0 }
+            pedalDown = down
+            pedalTicks = 0
+        }
+        pedalTicks = min(9, pedalTicks + 1)
+        if pedalTicks == 2 {
+            qualifyingPhases += 1
+            if qualifyingPhases == 5 {
+                comboTicks = 120
+                qualifyingPhases = 0
+                pedalTicks = 0
+            }
+        }
+    }
+
+    mutating func finishTumble(high: Bool) {
+        throttleSpeed = high && comboTicks > 0 ? 100 : 0
+    }
+
+    mutating func tumbleStep(high: Bool, speed: Float, top: Float) -> Float {
+        throttleSpeed = high ? 0 : max(0, throttleSpeed - 5)
+        let fraction = throttleSpeed / Self.limit
+        return high ? 0 : speed + (top * fraction * fraction - speed) * (Self.friction / 6000)
+    }
+
     enum Boost { case mini, turbo, rocket }
     private(set) var effect: Boost?
     private var remainingTicks = 0
     private(set) var boostPower: Float = 0
+
+    mutating func setLaunchRevs(_ revs: Float) {
+        throttleSpeed = min(Self.limit, max(0, revs))
+    }
+
+    mutating func finishBurnout() { throttleSpeed /= 3 }
 
     mutating func activate(_ boost: Boost) {
         effect = boost
@@ -44,6 +87,35 @@ struct ReferenceDrive {
         }
     }
 
+    private static let steeringResponse: [Float] = [
+        0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.6, 0.6, 0.6, 0.6, 0.6, 0.7, 0.7, 0.7, 0.7,
+        0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6,
+        0.6, 0.6, 0.6, 0.6, 0.5, 0.5, 0.5, 0.5, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6,
+        0.6, 0.6, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6, 0.7, 0.7, 0.7, 0.7,
+        0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7,
+        0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7,
+        0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.8, 0.8, 0.8, 0.8,
+        0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
+        0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
+        0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
+    ]
+
+    /// Yaw per solver tick in radians, from stick position, road speed and drive revs.
+    func roadYaw(steer: Float, groundSpeed: Float, top: Float, braking: Bool) -> Float {
+        let stick = Int((steer * 53).rounded())
+        let nativeSpeed = groundSpeed / top * Self.terminalVelocity * 12
+        let index = min(Self.steeringResponse.count - 1, max(0, Int(nativeSpeed)))
+        let gain = nativeSpeed <= 25 ? Float(abs(stick / 12)) : Float(abs(stick)) / (8 + throttleSpeed / 50)
+        let response = gain * Self.steeringResponse[index] * 1.5
+        let strength: Float
+        if braking {
+            strength = response + (nativeSpeed < 8 ? 0 : nativeSpeed < 65 ? 1.5 : 1.6)
+        } else {
+            strength = response * (abs(stick) >= 45 ? 1.4 : 1.25)
+        }
+        return Float(Int(Float(stick) * strength)) * (2 * .pi / 65536)
+    }
+
     private var previousGroundSpeed: Float = 0
     private var turnLoss: Float = 0
     private var brakePressure: Float = 0
@@ -60,7 +132,7 @@ struct ReferenceDrive {
             for (index, increment) in Self.increments.enumerated() {
                 let lower = Float(index) * 32
                 if throttleSpeed >= lower && throttleSpeed < lower + 32 {
-                    throttleSpeed += increment * accelerationScale + slopeAdjustment
+                    throttleSpeed += (increment * accelerationScale + slopeAdjustment) * (comboTicks > 0 ? 2 : 1)
                 }
             }
         } else {
