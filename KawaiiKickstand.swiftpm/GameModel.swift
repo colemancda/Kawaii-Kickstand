@@ -408,7 +408,7 @@ final class GameModel {
 
     func updatePresentation(_ dt: Float) {
         guard let world, phase == .countdown || phase == .racing || phase == .finished else { return }
-        for waterfall in world.waterfalls { waterfall.update(dt) }
+        world.updateScenery(dt)
         let track = world.track
         for (r, e) in zip(riders, world.riders) {
             let lean = (-r.steer * r.tuning.lean + r.slip * 0.28) * min(r.speed / 12, 1)
