@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import simd
 
 private let lime = Color(red: 0.86, green: 0.98, blue: 0.45)
@@ -9,6 +10,16 @@ private func mono(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font { .sy
 
 struct HUDView: View {
     let game: GameModel
+
+    private static let itemIcons: [RaceItem: UIImage] = {
+        var icons: [RaceItem: UIImage] = [:]
+        for (index, item) in RaceItem.allCases.enumerated() {
+            if let url = resourceURL("toy-\(index + 1)", "png") {
+                icons[item] = UIImage(contentsOfFile: url.path)
+            }
+        }
+        return icons
+    }()
 
     var body: some View {
         let h = game.hud
@@ -37,8 +48,11 @@ struct HUDView: View {
             .padding(.horizontal, 14).padding(.top, 10)
             HStack(spacing: 8) {
                 if let item = h.item {
-                    Image("toy-" + String(RaceItem.allCases.firstIndex(of:item)! + 1))
-                        .resizable().scaledToFit().frame(width:48,height:48)
+                    if let icon = Self.itemIcons[item] {
+                        Image(uiImage: icon)
+                            .resizable().scaledToFit().frame(width: 48, height: 48)
+                            .accessibilityHidden(true)
+                    }
                     Text(h.rolling ? "Roulette" : item.label)
                 } else { Text("Empty") }
                 if let held = h.activeItem { Text("\(held.label) ×\(h.deployed)") }
