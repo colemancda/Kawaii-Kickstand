@@ -214,7 +214,7 @@ final class Rider {
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
     @discardableResult
     func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true,
-               frontShoulder: Float = 0, rearShoulder: Float = 0, manualGas: Bool? = nil) -> Bool {
+               frontShoulder: Float = 0, rearShoulder: Float = 0, inMud: Bool = false, manualGas: Bool? = nil) -> Bool {
         if isPlayer {
             referenceDrive.samplePedal(manualGas ?? input.gas)
             if burningOut { stepBurnout(); return false }
@@ -286,6 +286,10 @@ final class Rider {
             speed = input.brake ? max(0, speed - (slow + t.brake) * dt) : max(targetMax, speed - slow * dt)
         } else {
             speed = clampf(speed + (accel - drag - regain + boostForce + hill) * dt, 0, max(targetMax, speed))
+        }
+        if inMud && grounded {
+            // Rolling resistance rises with speed and stops applying on exit.
+            speed *= exp(-0.85 * dt)
         }
         if releaseTurbo { referenceDrive.activate(.mini) }
         acceleration = (speed - before) / max(dt, 1e-4)
