@@ -178,7 +178,9 @@ final class GameModel {
             do {
                 let world = try await RaceWorld.build(courseID: courseID, garages: field.map { ($0.garage, $0.paint) })
                 guard generation == raceGeneration else { return }
-                setUp(field, world: world)
+                let items = try await RaceItems(world: world, audio: audio)
+                guard generation == raceGeneration else { return }
+                setUp(field, world: world, items: items)
             } catch {
                 guard generation == raceGeneration else { return }
                 loadError = "Could not load the race: \(error.localizedDescription)"
@@ -187,7 +189,7 @@ final class GameModel {
         }
     }
 
-    private func setUp(_ field: [Rider], world: RaceWorld) {
+    private func setUp(_ field: [Rider], world: RaceWorld, items: RaceItems) {
         let track = world.track
         let gridSlots = RaceGrid.slots
         for (i, r) in field.enumerated() {
@@ -196,7 +198,7 @@ final class GameModel {
             r.heading = p.heading; r.s = wrap(track.start - gridSlots[i].behind, track.length); r.safeS = r.s
         }
         riders = field
-        itemWorld = RaceItems(world: world, audio: audio)
+        itemWorld = items
         itemKey = false
         grid = StartGrid()
         outline = track.outline()
