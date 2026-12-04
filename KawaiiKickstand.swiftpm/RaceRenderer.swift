@@ -9,9 +9,14 @@ struct RaceRenderer: View {
         RealityView { content in
             content.camera = .virtual
             content.add(world.root)
-            game.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak game] event in
-                MainActor.assumeIsolated { game?.tick(Float(event.deltaTime)) }
-            }
+            game.raceSubscriptions = [
+                content.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: world.root) { [weak game] event in
+                    MainActor.assumeIsolated { game?.stepPhysics(Float(event.deltaTime)) }
+                },
+                content.subscribe(to: SceneEvents.Update.self) { [weak game] event in
+                    MainActor.assumeIsolated { game?.updatePresentation(Float(event.deltaTime)) }
+                }
+            ]
         }
         .id(ObjectIdentifier(world))
     }
