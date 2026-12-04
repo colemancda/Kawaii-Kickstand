@@ -48,7 +48,7 @@ final class GameModel {
     @ObservationIgnored private var riders: [Rider] = []
     @ObservationIgnored private var grid = StartGrid()
     @ObservationIgnored private var hudClock: Float = 0
-    @ObservationIgnored var subscription: EventSubscription? = nil
+    @ObservationIgnored var raceSubscriptions: [EventSubscription] = []
     @ObservationIgnored private var raceGeneration = 0
     @ObservationIgnored private var itemWorld: RaceItems?
     @ObservationIgnored private var itemKey = false
@@ -99,14 +99,15 @@ final class GameModel {
         if events.swap { swapItems() }
     }
 
+    private enum ItemAction { case use, swap }
+    @ObservationIgnored private var itemActions: [ItemAction] = []
+
     func useItem() {
-        guard phase == .racing, let world else { return }
-        itemWorld?.use(0, brake: readControls().brake, field: riders, world: world)
+        if phase == .racing { itemActions.append(.use) }
     }
 
     func swapItems() {
-        guard phase == .racing, let player = riders.first, player.items.count == 2 else { return }
-        player.items.swapAt(0, 1)
+        if phase == .racing { itemActions.append(.swap) }
     }
 
     var playerKey: GarageKey { GarageKey(rider: riderChoice, ride: rideID) }
@@ -125,7 +126,9 @@ final class GameModel {
         let generation = raceGeneration
         phase = .loading
         loadError = nil
-        subscription?.cancel(); subscription = nil
+        raceSubscriptions.forEach { $0.cancel() }
+        raceSubscriptions.removeAll()
+        itemActions.removeAll()
         world = nil
         let player = Rider(id: "player", isPlayer: true, garage: playerKey, paint: playerKey.spec.paintable ? paint : 0)
         let rivals = rivalGarage(excluding: playerKey).enumerated().map { i, pick in Rider(id: "rival-\(i + 1)", isPlayer: false, garage: pick.0, paint: pick.1) }
@@ -167,7 +170,9 @@ final class GameModel {
     func quitToMenu() {
         audio.stop()
         raceGeneration += 1
-        subscription?.cancel(); subscription = nil
+        raceSubscriptions.forEach { $0.cancel() }
+        raceSubscriptions.removeAll()
+        itemActions.removeAll()
         world = nil
         itemWorld = nil
         phase = .menu
@@ -177,6 +182,7 @@ final class GameModel {
         guard let world else { return }
         if phase == .racing || phase == .countdown {
             audio.stop()
+            itemActions.removeAll()
             phase = .paused
             for r in world.riders { setMode(r.body, .kinematic); r.velocity = .zero }
         } else if phase == .paused {
@@ -207,11 +213,9 @@ final class GameModel {
         return c
     }
 
-    /// One frame: rules set speed and heading, RealityKit physics moves the bodies.
-    func tick(_ frame: Float) {
+    /// Apply drive rules once for the upcoming RealityKit solver step.
+    func stepPhysics(_ dt: Float) {
         guard let world, phase == .countdown || phase == .racing || phase == .finished else { return }
-        for waterfall in world.waterfalls { waterfall.update(frame) }
-        let dt = min(frame, 1 / 30)
         let track = world.track
         let input = readControls()
 
@@ -225,7 +229,6 @@ final class GameModel {
                 var v = e.velocity; v.x = 0; v.z = 0; e.velocity = v
                 e.facing.orientation = simd_quatf(angle: -r.heading, axis: [0, 1, 0])
             }
-            updateView(world, dt: dt, input: input)
             return
         }
         grid.notice = max(0, grid.notice - dt)
@@ -236,6 +239,14 @@ final class GameModel {
                 if e && !itemKey { useItem() }; if q && !swapKey { swapItems() }
                 itemKey = e; swapKey = q
             }
+            for action in itemActions {
+                switch action {
+                case .use: itemWorld?.use(0, brake: input.brake, field: riders, world: world)
+                case .swap:
+                    if let player = riders.first, player.items.count == 2 { player.items.swapAt(0, 1) }
+                }
+            }
+            itemActions.removeAll(keepingCapacity: true)
             itemWorld?.tick(dt, field: riders, world: world)
         }
 
@@ -274,6 +285,15 @@ final class GameModel {
                 r.speed = actual
             }
 
+            if phase == .racing, r.finishTime == nil, !c.brake, r.stun <= 0,
+               r.boost <= 0, r.turbo <= 0, let previous = r.previousPhysicsPosition,
+               track.file.rampLips?.contains(where: { $0.crossed(from: previous, to: pos) }) == true {
+                r.boost = 0.24
+                r.boostTier = 0
+                if r.isPlayer { audio.play(.driftBoost) }
+            }
+            r.previousPhysicsPosition = pos
+
             let wasBoosting = r.boost > 0
             r.drive(c, dt: dt, off: off)
             if r.isPlayer && phase == .racing && !wasBoosting && r.boost > 0 { audio.play(.driftBoost) }
@@ -290,7 +310,6 @@ final class GameModel {
                 if phase == .racing { finish(winner: i) }
             }
         }
-        updateView(world, dt: dt, input: input)
     }
 
     private func respawn(_ r: Rider, _ e: RiderEntity, track: Track) {
@@ -323,7 +342,9 @@ final class GameModel {
         }
     }
 
-    private func updateView(_ world: RaceWorld, dt: Float, input: Controls) {
+    func updatePresentation(_ dt: Float) {
+        guard let world, phase == .countdown || phase == .racing || phase == .finished else { return }
+        for waterfall in world.waterfalls { waterfall.update(dt) }
         let track = world.track
         for (r, e) in zip(riders, world.riders) {
             let lean = (-r.steer * r.tuning.lean + r.slip * 0.28) * min(r.speed / 12, 1)
