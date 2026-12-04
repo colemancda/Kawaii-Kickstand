@@ -43,6 +43,7 @@ final class Rider {
     var laps = 0, nextGate = 1, valid = true, lapTime: Float = 0, best: Float? = nil, elapsed: Float = 0
     var falling: Float = 0, rescue: Float = 0, stall: Float = 0
     var finishTime: Float? = nil
+    var previousPhysicsPosition: SIMD3<Float>?
     var wheelTravel: Float = 0
     var acceleration: Float = 0
     var items: [RaceItem] = []
@@ -128,6 +129,7 @@ final class Rider {
     }
 
     func resetDrive() {
+        previousPhysicsPosition = nil
         speed = 0; steer = 0; slip = 0; drifting = false; driftHeld = false
         driftCharge = 0; driftSeconds = 0; boost = 0; boostTier = 0; turbo = 0
     }
