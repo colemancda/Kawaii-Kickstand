@@ -11,6 +11,7 @@ import Metal
 
     @MainActor static func main() async throws {
         verifyDriveBands()
+        verifyDriftSequence()
         let coast = try await measureStop(braking: false)
         let brake = try await measureStop(braking: true)
         precondition(abs(coast.distance - 70.31) < 0.5 && abs(coast.ticks - 320) <= 1)
@@ -27,6 +28,34 @@ import Metal
             }
         }
         print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyDriftSequence() {
+        for side: Float in [-1, 1] {
+            for charge in [false, true] {
+                var drift = ReferenceDrift()
+                func step(_ held: Bool, _ steer: Float, grounded: Bool = true) -> ReferenceDrift.Action {
+                    drift.update(pressed: held, steer: steer, grounded: grounded, canHop: true, canSlide: true)
+                }
+                precondition(step(true, side) == .hop)
+                precondition(step(true, side, grounded: false) == .none && !drift.sliding)
+                precondition(step(true, side) == .none && drift.sliding)
+                for _ in 0..<60 { precondition(step(true, side) == .none) }
+                precondition(drift.stage == 0)
+                for _ in 0..<18 { _ = step(true, -side) }
+                _ = step(true, side)
+                precondition(drift.stage == 1)
+                if charge {
+                    for _ in 0..<8 { _ = step(true, -side) }
+                    _ = step(true, side)
+                    precondition(drift.stage == 2)
+                }
+                precondition(step(false, side) == (charge ? .miniTurbo : .none))
+                precondition(step(false, side) == .none)
+                precondition(step(true, side, grounded: false) == .none)
+                precondition(step(true, side) == .none && !drift.sliding)
+            }
+        }
     }
 
     static func verifyDriveBands() {
@@ -119,17 +148,22 @@ import Metal
         renderer.activeCamera = world.camera
         var tick = 0
         var samples: [Sample] = []
+        var sawReleaseBoost = false
         let subscription = renderer.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: world.root) { event in
             MainActor.assumeIsolated {
                 guard tick < 540 else { return }
                 precondition(abs(event.deltaTime - 1/60.0) < 0.000001)
                 tick += 1
                 game.touchGas = tick >= 78 && tick < 490
-                game.touchSteer = (280..<375).contains(tick) ? -0.75 : 0
-                game.touchDrift = (280..<375).contains(tick)
+                let holding = (280..<344).contains(tick)
+                let counter = (300..<319).contains(tick) || (323..<333).contains(tick)
+                game.touchSteer = holding ? (counter ? 0.55 : -0.45) : 0
+                game.touchDrift = holding
                 game.touchBrake = tick >= 490
                 game.stepPhysics(Float(event.deltaTime))
                 let rider = world.riders[0]
+                if tick == 280 { precondition(rider.velocity.y > 3, "Grounded press must launch the bike") }
+                if (345..<374).contains(tick) && game.hud.status == "MINI-TURBO" { sawReleaseBoost = true }
                 samples.append(Sample(position: rider.body.position, velocity: rider.velocity, phase: game.phase))
             }
         }
@@ -144,6 +178,7 @@ import Metal
             game.updatePresentation(Float(1/rate))
         }
         precondition(tick == 540, "Physics clock stopped before replay completed")
+        precondition(sawReleaseBoost, "Missing boost after landing and charging")
         game.quitToMenu()
         return samples
     }
