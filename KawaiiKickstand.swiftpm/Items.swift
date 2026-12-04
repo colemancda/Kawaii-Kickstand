@@ -49,10 +49,20 @@ enum RaceItem: String, CaseIterable {
     var note = ""
     var noteTime: Float = 0
 
+    private let ballMesh = MeshResource.generateSphere(radius: 0.47)
+    private var ballMaterials: [RaceItem: SimpleMaterial] = [:]
     private let audio: RaceAudio
 
     init(world: RaceWorld, audio: RaceAudio) {
         self.audio = audio
+        for kind in [RaceItem.green, .red, .blue] {
+            var material = SimpleMaterial(color: kind.color, roughness: 0.32, isMetallic: false)
+            if let url = resourceURL("beach-ball-" + kind.rawValue, "png"),
+               let texture = try? TextureResource.load(contentsOf: url) {
+                material.color = .init(tint: .white, texture: .init(texture))
+            }
+            ballMaterials[kind] = material
+        }
         var face = UnlitMaterial(color: .systemTeal)
         if let url = resourceURL("item-box", "png"), let texture = try? TextureResource.load(contentsOf: url) {
             face.color = .init(tint: .white, texture: .init(texture))
@@ -98,7 +108,7 @@ enum RaceItem: String, CaseIterable {
             let target = item == .blue ? ahead.last : item == .red && !backward ? ahead.first : nil
             let pos = world.riders[index].body.position + [1.1*sin(h), 0.55, -1.1*cos(h)]
             let loc = track.locate(pos.x,pos.z)
-            let e = ModelEntity(mesh: .generateSphere(radius: 0.47), materials: [SimpleMaterial(color: item.color, roughness: 0.32, isMetallic: false)])
+            let e = ModelEntity(mesh: ballMesh, materials: [ballMaterials[item]!])
             e.position = pos; world.root.addChild(e)
             let boost = target.map { min(track.length, field[$0].progress(track)-r.progress(track))/9+34 } ?? 0
             balls.append(Ball(entity: e, kind: item, owner: index, target: target, heading: h, s: loc.s, lane: loc.lateral, life: item.lifetime, speed: item == .blue ? max(boost,item.speed) : item.speed))
