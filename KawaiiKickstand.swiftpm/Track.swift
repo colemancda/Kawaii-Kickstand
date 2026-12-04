@@ -20,6 +20,24 @@ struct TrackFile: Decodable {
     let gravity: Float?
     let rampLips: [RampLip]?
 
+    let mudPuddles: [MudPuddle]?
+
+    struct MudPuddle: Decodable {
+        let distance, lateral, halfLength, halfWidth, phase: Float
+
+        // Use the same irregular perimeter for the wet surface and its contact test.
+        func rim(_ angle: Float) -> Float {
+            1 + 0.09 * sin(3 * angle + phase) + 0.06 * cos(5 * angle - phase)
+        }
+
+        func contains(distanceDelta: Float, lateralOffset: Float) -> Bool {
+            guard abs(distanceDelta) <= halfLength * 1.15 else { return false }
+            let x = (lateralOffset - lateral) / halfWidth, y = distanceDelta / halfLength
+            let radius = rim(atan2(y, x))
+            return x*x + y*y <= radius*radius
+        }
+    }
+
     struct RampLip: Decodable {
         let left: SIMD3<Float>
         let right: SIMD3<Float>
@@ -154,6 +172,15 @@ final class Track {
         if outside <= 0 { return 0 }
         if inside >= 0 { return 1 }
         return outside / (outside - inside)
+    }
+
+    func isMud(at location: Location) -> Bool {
+        file.mudPuddles?.contains { puddle in
+            var delta = location.s - puddle.distance
+            if delta > length / 2 { delta -= length }
+            if delta < -length / 2 { delta += length }
+            return puddle.contains(distanceDelta: delta, lateralOffset: location.lateral)
+        } ?? false
     }
 
     /// Plan-view outline for the minimap.
