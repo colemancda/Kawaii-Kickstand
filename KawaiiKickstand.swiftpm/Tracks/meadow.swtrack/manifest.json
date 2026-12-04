@@ -413,6 +413,15 @@
           ],
           "rotationY": 1.9899,
           "scale": 0.9467
+        },
+        {
+          "position": [
+            -27.001,
+            1.218,
+            202.5156
+          ],
+          "rotationY": 1.4,
+          "scale": 2.0
         }
       ]
     },
@@ -1094,6 +1103,18 @@
     },
     {
       "model": "assets/meadow-ramps.usdz",
+      "placements": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "model": "assets/opening-bend.usdz",
       "placements": [
         {
           "position": [
