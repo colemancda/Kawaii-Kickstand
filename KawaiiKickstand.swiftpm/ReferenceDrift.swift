@@ -5,12 +5,12 @@ struct ReferenceDrift {
     private enum Phase { case idle, rising, airborne, sliding }
     private var phase = Phase.idle
     private var held = false
-    private var counter = 0
+    private var counter: Float = 0
     private(set) var stage = 0
     private(set) var direction: Float = 0
     var sliding: Bool { phase == .sliding }
 
-    mutating func update(pressed: Bool, steer: Float, grounded: Bool, canHop: Bool, canSlide: Bool) -> Action {
+    mutating func update(pressed: Bool, steer: Float, grounded: Bool, canHop: Bool, canSlide: Bool, chargeRate: Float = 1) -> Action {
         let fresh = pressed && !held
         held = pressed
         guard pressed && canHop else {
@@ -44,7 +44,7 @@ struct ReferenceDrift {
                 return .none
             }
             if steer * direction <= -10.0 / 53.0 {
-                counter = min(101, counter + 1)
+                counter = min(101, counter + chargeRate)
             } else if (10..<100).contains(counter) {
                 if counter >= 18 { stage = min(3, stage + 1) }
                 counter = 10
