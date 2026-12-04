@@ -16,6 +16,7 @@ final class RiderEntity {
     let facing = Entity()
     let bank = Entity()
     let model: Entity
+    var mudSprayCooldown: Float = 0
     var wheels: [(entity: Entity, base: simd_quatf, radius: Float)] = []
     private(set) var frontAxle = SIMD3<Float>(0, 0, -0.65)
     private(set) var rearAxle = SIMD3<Float>(0, 0, 0.65)
@@ -133,6 +134,7 @@ func uiColor(hex: Substring) -> UIColor {
 final class RaceWorld {
     let root = Entity()
     lazy var driftTrail = DriftTrail(parent: root)
+    private(set) var mudSplash: MudSplash?
     let camera = PerspectiveCamera()
     let sky = Entity()
     let track: Track
@@ -165,8 +167,18 @@ final class RaceWorld {
         let course = try await Entity(contentsOf: courseURL)
         RaceWorld.applyCourseMaterials(course, surfaceColors: bundle.manifest.surfaceColors ?? [:])
         world.root.addChild(course)
-        for puddle in track.file.mudPuddles ?? [] {
-            world.root.addChild(try mudSurface(puddle, track: track))
+        if let puddles = track.file.mudPuddles, !puddles.isEmpty {
+            let albedo = try await TextureResource(contentsOf: bundle.file("assets/wet-clay.png"))
+            let roughness = try await TextureResource(contentsOf: bundle.file("assets/clay-roughness.jpg"), options: .init(semantic: .raw))
+            var mud = PhysicallyBasedMaterial()
+            mud.baseColor.texture = .init(albedo)
+            mud.roughness = .init(texture: .init(roughness))
+            mud.specular = 0.22
+            mud.blending = .transparent(opacity: .init(floatLiteral: 1))
+            for puddle in puddles {
+                world.root.addChild(try mudSurface(puddle, track: track, material: mud))
+            }
+            world.mudSplash = MudSplash(parent: world.root)
         }
 
         // Optional scenery lives in this .swtrack folder; one source can have many placements.
@@ -281,44 +293,35 @@ final class RaceWorld {
         return world
     }
 
-    /// Matte silt at the perimeter surrounds a darker, glossy wet center.
-    private static func mudSurface(_ puddle: TrackFile.MudPuddle, track: Track) throws -> Entity {
-        let root = Entity()
-        root.name = "Mud puddle"
-        let segments = 48
-        var inner: [SIMD3<Float>] = []
-        for (band, fraction) in [Float(0), 0.48, 0.84, 1].enumerated() {
-            let ring = (0..<segments).map { i -> SIMD3<Float> in
-                let angle = Float(i) * 2 * .pi / Float(segments)
+    private static func mudSurface(_ puddle: TrackFile.MudPuddle, track: Track, material: PhysicallyBasedMaterial) throws -> Entity {
+        let segments = 64, rings = 6
+        var points = [track.point(puddle.distance, puddle.lateral).position + [0, 0.055, 0]]
+        var uv: [SIMD2<Float>] = [[0.5, 0.5]]
+        var indices: [UInt32] = []
+        for ring in 1...rings {
+            let fraction = Float(ring) / Float(rings)
+            for i in 0..<segments {
+                let angle = 2 * Float.pi * Float(i) / Float(segments)
                 let radius = fraction * puddle.rim(angle)
                 let s = puddle.distance + puddle.halfLength * radius * sin(angle)
                 let d = puddle.lateral + puddle.halfWidth * radius * cos(angle)
-                return track.point(s, d).position + [0, 0.055, 0]
+                points.append(track.point(s, d).position + [0, 0.055, 0])
+                let texAngle = angle + puddle.phase
+                uv.append([0.5 + 0.5 * fraction * cos(texAngle), 0.5 + 0.5 * fraction * sin(texAngle)])
+                let a = UInt32(1 + (ring - 1) * segments + i)
+                let b = UInt32(1 + (ring - 1) * segments + (i + 1) % segments)
+                if ring == 1 { indices += [0, a, b] }
+                else { let n = UInt32(segments); indices += [a-n, a, b, a-n, b, b-n] }
             }
-            if band > 0 {
-                var indices: [UInt32] = []
-                for i in 0..<segments {
-                    let a = UInt32(i), b = UInt32((i + 1) % segments)
-                    let c = a + UInt32(segments), d = b + UInt32(segments)
-                    indices += [a, c, d]
-                    if band > 1 { indices += [a, d, b] }
-                }
-                var mesh = MeshDescriptor()
-                mesh.positions = .init(inner + ring)
-                mesh.normals = .init(Array(repeating: [0, 1, 0], count: segments * 2))
-                mesh.primitives = .triangles(indices)
-                let edge = band == 3
-                let color = edge ? UIColor(red: 0.48, green: 0.31, blue: 0.19, alpha: 1)
-                                 : UIColor(red: 0.42, green: 0.26, blue: 0.14, alpha: 1)
-                var material = PhysicallyBasedMaterial()
-                material.baseColor.tint = color
-                material.roughness = edge ? 0.88 : 0.38
-                material.specular = edge ? 0.16 : 0.30
-                root.addChild(ModelEntity(mesh: try MeshResource.generate(from: [mesh]), materials: [material]))
-            }
-            inner = ring
         }
-        return root
+        var mesh = MeshDescriptor()
+        mesh.positions = .init(points)
+        mesh.textureCoordinates = .init(uv)
+        mesh.primitives = .triangles(indices)
+        let entity = ModelEntity(mesh: try MeshResource.generate(from: [mesh]), materials: [material])
+        entity.name = "Mud puddle"
+        entity.components.set(DynamicLightShadowComponent(castsShadow: false))
+        return entity
     }
 
     /// Course meshes are named by their browser material: `unlit_<hex>_<roughness>_<opacity>` were
