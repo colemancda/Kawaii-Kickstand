@@ -17,6 +17,28 @@ struct TrackFile: Decodable {
     let timeOfDay: Float
     /// x, y, z, heading, barrier half-width (0 = none), one per metre of centreline.
     let samples: [[Float]]
+    let gravity: Float?
+    let rampLips: [RampLip]?
+
+    struct RampLip: Decodable {
+        let left: SIMD3<Float>
+        let right: SIMD3<Float>
+
+        func crossed(from previous: SIMD3<Float>, to current: SIMD3<Float>) -> Bool {
+            let width = SIMD2(right.x - left.x, right.z - left.z)
+            let forward = SIMD2(width.y, -width.x)
+            func offset(_ p: SIMD3<Float>) -> SIMD2<Float> {
+                SIMD2(p.x - left.x, p.z - left.z)
+            }
+            let before = simd_dot(offset(previous), forward)
+            let after = simd_dot(offset(current), forward)
+            guard before < 0, after >= 0 else { return false }
+            let crossing = previous + (current - previous) * (-before / (after - before))
+            let fraction = simd_dot(offset(crossing), width) / simd_length_squared(width)
+            let lipHeight = left.y + fraction * (right.y - left.y)
+            return (0...1).contains(fraction) && abs(crossing.y - lipHeight) < 0.45
+        }
+    }
     let itemBoxes: [ItemBox]
     let collision: [CollisionMesh]
 }
