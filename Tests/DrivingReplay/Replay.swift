@@ -10,6 +10,7 @@ import Metal
     }
 
     @MainActor static func main() async throws {
+        try verifyCornering()
         verifyDriveBands()
         verifyDriftSequence()
         verifyBoostsAndGrid()
@@ -29,6 +30,60 @@ import Metal
             }
         }
         print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyCornering() throws {
+        let track = try loadTrack("meadow")
+        let section: Float = 35
+        let center = track.point(section)
+        let right = SIMD2(cos(center.heading), sin(center.heading))
+        for side: Float in [-1, 1] {
+            func coverage(_ offset: Float) -> Float {
+                track.shoulderCoverage(at: track.point(section, side * (track.halfWidth + offset)).position, right: right)
+            }
+            precondition(coverage(-0.35) == 0 && coverage(0.35) == 1)
+            precondition((0.3...0.7).contains(coverage(0)))
+        }
+        func bike(at entry: Float) -> Rider {
+            let rider = Rider(id: "turn-test", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
+            rider.tuning.top *= rider.garage.spec.top
+            for _ in 0..<480 where rider.speed < entry {
+                rider.drive(Controls(gas: true), dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
+            }
+            return rider
+        }
+        let bends: [(Float, Float, Float)] = [(10, 14.5, 2.07), (20, 27.44, 2.98), (30, 42.63, 3.78)]
+        for (entry, expectedRadius, expectedLoss) in bends {
+            let turning = bike(at: entry), straight = bike(at: entry)
+            var distance: Float = 0
+            for _ in 0..<60 {
+                turning.drive(Controls(steer: 1, gas: true), dt: 1.0 / 60, off: false, groundSpeed: turning.speed)
+                straight.drive(Controls(gas: true), dt: 1.0 / 60, off: false, groundSpeed: straight.speed)
+                distance += turning.speed / 60
+            }
+            let radius = distance / turning.heading
+            let loss = straight.speed - turning.speed
+            precondition(abs(radius - expectedRadius) < expectedRadius * 0.03)
+            precondition(abs(loss - expectedLoss) < 0.1)
+            var recovery = 0
+            while abs(turning.steer) > 0.05 && recovery < 60 {
+                turning.drive(Controls(gas: true), dt: 1.0 / 60, off: false, groundSpeed: turning.speed)
+                recovery += 1
+            }
+            precondition((18...22).contains(recovery))
+            print("Entry", entry, "m/s; mean turn radius", radius, "m; speed loss", loss, "m/s; steering recovery", recovery, "ticks")
+        }
+        func edgeSpeed(front: Float, rear: Float) -> Float {
+            let rider = bike(at: 30)
+            for _ in 0..<180 {
+                rider.drive(Controls(gas: true), dt: 1.0 / 60, off: rear >= 0.5, groundSpeed: rider.speed,
+                            frontShoulder: front, rearShoulder: rear)
+            }
+            return rider.speed
+        }
+        let coverageSpeeds = [(Float(0), Float(0)), (1, 0), (0.5, 0.5), (0, 1), (1, 1)].map { edgeSpeed(front: $0.0, rear: $0.1) }
+        precondition(zip(coverageSpeeds, coverageSpeeds.dropFirst()).allSatisfy { $0 > $1 })
+        precondition(abs(coverageSpeeds.last! - 11) < 0.01)
     }
 
     static func verifyBoostsAndGrid() {
