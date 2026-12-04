@@ -25,6 +25,7 @@ import Metal
         verifyManeuvers()
         verifyGarageProfiles()
         try verifyCornering()
+        try verifyMud()
         verifyDriveBands()
         verifyDriftSequence()
         verifyBoostsAndGrid()
@@ -51,6 +52,40 @@ import Metal
         }
         print("Verified all six rider and vehicle combinations.")
         print("Matched 840 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyMud() throws {
+        let track = try loadTrack("meadow")
+        let puddles = track.file.mudPuddles ?? []
+        precondition(!puddles.isEmpty)
+        for puddle in puddles {
+            func wet(_ side: Float) -> Bool {
+                let p = track.point(puddle.distance, side).position
+                return track.isMud(at: track.locate(p.x, p.z))
+            }
+            precondition(wet(puddle.lateral) && !wet(-puddle.lateral))
+        }
+
+        func bike() -> Rider {
+            let rider = Rider(id: "mud", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
+            for _ in 0..<480 {
+                rider.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: rider.speed)
+            }
+            return rider
+        }
+        let wet = bike(), dry = bike(), airborne = bike()
+        for _ in 0..<24 {
+            wet.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: wet.speed, inMud: true)
+            dry.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: dry.speed)
+            airborne.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: airborne.speed, grounded: false, inMud: true)
+        }
+        precondition(wet.speed < dry.speed * 0.9 && airborne.speed == dry.speed)
+        let exitSpeed = wet.speed
+        for _ in 0..<60 {
+            wet.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: wet.speed)
+        }
+        precondition(wet.speed > exitSpeed)
+        print("Mud replay, km/h: dry", dry.speed * 3.6, "mud", exitSpeed * 3.6, "one second after exit", wet.speed * 3.6)
     }
 
     static func verifyRecovery() {
