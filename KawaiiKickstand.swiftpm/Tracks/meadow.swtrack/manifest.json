@@ -1124,6 +1124,20 @@
           ]
         }
       ]
+    },
+    {
+      "model": "assets/turn-sign.usdz",
+      "placements": [
+        {
+          "position": [
+            -53.6305,
+            4.4811,
+            206.3949
+          ],
+          "rotationY": 1.50811,
+          "scale": 4.35
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg",
