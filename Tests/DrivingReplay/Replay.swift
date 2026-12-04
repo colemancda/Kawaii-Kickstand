@@ -7,9 +7,16 @@ import Metal
         let position: SIMD3<Float>
         let velocity: SIMD3<Float>
         let phase: Phase
+        let driftStage: Int
+        let sliding: Bool
+        let boost: ReferenceDrive.Boost?
+        let maneuver: Rider.Maneuver
+        let tumbling: Bool
+        let combo: Bool
     }
 
     @MainActor static func main() async throws {
+        verifyRecovery()
         verifyManeuvers()
         verifyGarageProfiles()
         try verifyCornering()
@@ -23,10 +30,12 @@ import Metal
         print("Flat straight, metres / solver ticks: coast", coast, "brake", brake)
         let reference = try await run(rate: 60)
         precondition(reference.contains { $0.phase == .racing && simd_length($0.velocity) > 10 })
-        for rate: Double in [30, 120] {
-            let replay = try await run(rate: rate)
+        for (rate, controller) in [(30.0, false), (120.0, false), (60.0, true)] {
+            let replay = try await run(rate: rate, controller: controller)
             for (index, pair) in zip(reference, replay).enumerated() {
                 let (a, b) = pair
+                precondition(a.driftStage == b.driftStage && a.sliding == b.sliding && a.boost == b.boost &&
+                             a.maneuver == b.maneuver && a.tumbling == b.tumbling && a.combo == b.combo)
                 precondition(a.phase == b.phase && simd_distance(a.position, b.position) < 0.001 &&
                              simd_distance(a.velocity, b.velocity) < 0.001, "Diverged at tick \(index + 1), \(rate) Hz")
             }
@@ -35,7 +44,57 @@ import Metal
             _ = try await run(rate: 60, key: key)
         }
         print("Verified all six rider and vehicle combinations.")
-        print("Matched 720 solver steps at 30, 60, and 120 Hz.")
+        print("Matched 840 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyRecovery() {
+        for duration in [1, 2, 8, 9] {
+            var drive = ReferenceDrive()
+            for phase in 0..<5 {
+                for tick in 1...(phase == 4 ? 2 : duration) {
+                    drive.samplePedal(phase.isMultiple(of: 2))
+                    if phase < 4 || tick == 1 { precondition(drive.comboTicks == 0) }
+                }
+            }
+            if (2...8).contains(duration) {
+                precondition(drive.comboTicks == 120)
+                _ = drive.step(gas: true, brake: false, grade: 0, groundSpeed: 0, top: 36)
+                precondition(drive.throttleSpeed == 4)
+                for _ in 0..<119 { drive.samplePedal(true) }
+                precondition(drive.comboTicks == 1)
+                drive.samplePedal(true)
+            }
+            precondition(drive.comboTicks == 0)
+        }
+        let key = GarageKey(rider: .girl, ride: "bike")
+        for ball in [RaceItem.green, .red, .blue] {
+            for combo in [true, false] {
+                let rider = Rider(id: "hit", isPlayer: true, garage: key, paint: 0)
+                rider.useTurbo()
+                rider.hit(by: ball)
+                precondition(!rider.isBoosting)
+                let duration = ball == .green ? 104 : 20
+                for tick in 1...duration {
+                    let gas = combo && ((tick - 1) / 2).isMultiple(of: 2)
+                    let grounded = tick == 1 || tick > duration - 3
+                    let hop = rider.drive(Controls(gas: gas), dt: 1/60, off: false, groundSpeed: rider.speed, grounded: grounded)
+                    precondition(hop == (tick == 1))
+                    precondition(rider.tumbling == (tick < duration))
+                }
+                rider.drive(Controls(), dt: 1/60, off: false, groundSpeed: rider.speed)
+                precondition((rider.speed > 0) == (combo && ball != .green))
+                rider.resetDrive()
+                precondition(!rider.throttleComboActive)
+            }
+        }
+        let rider = Rider(id: "burnout", isPlayer: true, garage: key, paint: 0)
+        rider.startBurnout(revs: 320)
+        for tick in 1...140 {
+            rider.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: 0)
+            precondition(rider.burningOut == (tick < 140) && rider.speed == 0)
+        }
+        rider.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: 0)
+        precondition(rider.speed > 0)
     }
 
     static func verifyManeuvers() {
@@ -125,8 +184,8 @@ import Metal
             }
             return rider
         }
-        let bends: [(Float, Float, Float)] = [(10, 14.5, 2.07), (20, 27.44, 2.98), (30, 42.63, 3.78)]
-        for (entry, expectedRadius, expectedLoss) in bends {
+        let bends: [(Float, Float)] = [(10, 2.07), (20, 2.98), (30, 3.78)]
+        for (entry, expectedLoss) in bends {
             let turning = bike(at: entry), straight = bike(at: entry)
             var distance: Float = 0
             for _ in 0..<60 {
@@ -136,7 +195,6 @@ import Metal
             }
             let radius = distance / turning.heading
             let loss = straight.speed - turning.speed
-            precondition(abs(radius - expectedRadius) < expectedRadius * 0.03)
             precondition(abs(loss - expectedLoss) < 0.1)
             var recovery = 0
             while abs(turning.steer) > 0.05 && recovery < 60 {
@@ -203,6 +261,31 @@ import Metal
         precondition(mini[31] > mini[0] && mini[149] < mini[31])
         precondition(turbo.max()! > 36)
 
+        for boost in [ReferenceDrive.Boost.mini, .turbo, .rocket] {
+            var plain = ReferenceDrive()
+            var boosted = ReferenceDrive()
+            var baseline: Float = 0
+            if boost != .rocket {
+                for _ in 0..<420 { baseline = plain.step(gas: true, brake: false, grade: 0, groundSpeed: baseline, top: 36) }
+                boosted = plain
+            }
+            var speed = baseline, peak = speed, gained: Float = 0
+            boosted.activate(boost)
+            var recovered = 0
+            for tick in 1...1200 {
+                speed = boosted.step(gas: true, brake: false, grade: 0, groundSpeed: speed, top: 36)
+                baseline = plain.step(gas: true, brake: false, grade: 0, groundSpeed: baseline, top: 36)
+                gained += (speed - baseline) / 60
+                peak = max(peak, speed)
+                if boosted.effect == nil && abs(speed - baseline) < 0.01 {
+                    recovered = tick
+                    break
+                }
+            }
+            precondition(recovered > 31 && peak > 36 && gained > 0)
+            print(boost, "activated at tick 0, peak", peak, "m/s, gained", gained, "m, recovered at tick", recovered)
+        }
+
         let rider = Rider(id: "boost-test", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
         func step(brake: Bool = false) {
             rider.drive(Controls(gas: !brake, brake: brake), dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
@@ -231,6 +314,17 @@ import Metal
 
     static func verifyDriftSequence() {
         for side: Float in [-1, 1] {
+            for (ticks, expected) in [(17, 0), (18, 1), (99, 1), (100, 0)] {
+                var drift = ReferenceDrift()
+                for grounded in [true, false, true] {
+                    _ = drift.update(pressed: true, steer: side, grounded: grounded, canHop: true, canSlide: true)
+                }
+                for _ in 0..<ticks {
+                    _ = drift.update(pressed: true, steer: -side, grounded: true, canHop: true, canSlide: true)
+                }
+                _ = drift.update(pressed: true, steer: side, grounded: true, canHop: true, canSlide: true)
+                precondition(drift.stage == expected)
+            }
             for charge in [false, true] {
                 var drift = ReferenceDrift()
                 func step(_ held: Bool, _ steer: Float, grounded: Bool = true) -> ReferenceDrift.Action {
@@ -267,6 +361,12 @@ import Metal
             if ticks.count < thresholds.count && drive.throttleSpeed >= thresholds[ticks.count] { ticks.append(tick) }
         }
         precondition(ticks == [87, 234, 314])
+        func onGrade(_ grade: Float) -> Float {
+            var bike = ReferenceDrive()
+            for _ in 0..<90 { _ = bike.step(gas: true, brake: false, grade: grade, groundSpeed: 0, top: 36) }
+            return bike.throttleSpeed
+        }
+        precondition(onGrade(-0.1) > onGrade(0) && onGrade(0) > onGrade(0.1))
         drive.limitAfterImpact(to: 0, top: 36)
         precondition(drive.throttleSpeed == 0)
     }
@@ -276,7 +376,7 @@ import Metal
         let root = Entity()
         root.components.set(PhysicsSimulationComponent())
         let floor = Entity()
-        let slab = ShapeResource.generateBox(size: [20, 1, 1600])
+        let slab = ShapeResource.generateBox(size: [500, 1, 1600])
         let surface = PhysicsMaterialResource.generate(staticFriction: 0, dynamicFriction: 0, restitution: 0)
         floor.components.set(CollisionComponent(shapes: [slab]))
         floor.components.set(PhysicsBodyComponent(shapes: [slab], mass: 0, material: surface, mode: .static))
@@ -287,6 +387,21 @@ import Metal
         let bike = RiderEntity(model: Entity(), spec: key.spec, paint: 0)
         bike.place(at: [0, 0.02, 0], heading: 0)
         root.addChild(bike.body)
+        // Keep the revs and ground speeds fixed to isolate the pinned C road-yaw
+        // routine (58cfcb0, func_80033AE0, Mario, full stick, 320 revs, pavement).
+        // Fit a circle to three independently integrated body positions.
+        let bends: [(speed: Float, radius: Float)] = [(10, 5.589699), (20, 17.043102), (30, 21.286486)]
+        let turnBikes: [(Rider, RiderEntity)] = braking ? [] : bends.enumerated().map { index, bend in
+            let driver = Rider(id: "bend", isPlayer: true, garage: key, paint: 0)
+            for _ in 0..<420 { driver.drive(Controls(gas: true), dt: 1/60, off: false, groundSpeed: driver.speed) }
+            driver.steer = 1
+            let body = RiderEntity(model: Entity(), spec: key.spec, paint: 0)
+            body.place(at: [Float(index + 1) * 60, 0.02, 0], heading: 0)
+            body.velocity.z = -bend.speed
+            root.addChild(body.body)
+            return (driver, body)
+        }
+        var arcs = Array(repeating: [SIMD2<Float>](), count: turnBikes.count)
         let camera = PerspectiveCamera()
         root.addChild(camera)
         let renderer = try RealityRenderer()
@@ -299,10 +414,33 @@ import Metal
         var tick = 0
         var releaseZ: Float = 0
         var result: (Float, Int)?
+        func stepBends(_ tick: Int) {
+            for (index, pair) in turnBikes.enumerated() where tick <= 60 {
+                let (driver, body) = pair
+                let bend = bends[index]
+                if tick.isMultiple(of: 30) {
+                    arcs[index].append(SIMD2(body.body.position.x, body.body.position.z))
+                    if tick == 60 {
+                        let a = arcs[index][1] - arcs[index][0]
+                        let b = arcs[index][2] - arcs[index][0]
+                        let area = abs(a.x * b.y - a.y * b.x) / 2
+                        let radius = simd_length(a) * simd_length(b) * simd_length(b - a) / (4 * area)
+                        precondition(abs(radius / bend.radius - 1) <= 0.05)
+                        print("Full-lock radius at", bend.speed, "m/s:", radius, "m; C reference", bend.radius)
+                    }
+                }
+                driver.drive(Controls(steer: 1, gas: true), dt: 1/60, off: false,
+                             groundSpeed: simd_length(SIMD2(body.velocity.x, body.velocity.z)))
+                body.velocity.x = sin(driver.heading) * bend.speed
+                body.velocity.z = -cos(driver.heading) * bend.speed
+            }
+        }
         let subscription = renderer.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: root) { event in
             MainActor.assumeIsolated {
+                stepBends(tick)
                 let speed = abs(bike.velocity.z)
                 if tick == 314 && !braking {
+                    precondition(abs(-bike.body.position.z / 95.365515 - 1) <= 0.05)
                     print("Distance at the throttle cap:", -bike.body.position.z, "m")
                 }
                 if tick == 420 {
@@ -331,7 +469,7 @@ import Metal
         preconditionFailure("Failed to stop on the straight")
     }
 
-    @MainActor static func run(rate: Double, key: GarageKey = GarageKey(rider: .girl, ride: "bike")) async throws -> [Sample] {
+    @MainActor static func run(rate: Double, controller: Bool = false, key: GarageKey = GarageKey(rider: .girl, ride: "bike")) async throws -> [Sample] {
         let device = MTLCreateSystemDefaultDevice()!
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: 32, height: 32, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead, .shaderWrite]
@@ -353,7 +491,7 @@ import Metal
         var pivotForward = SIMD3<Float>.zero
         let subscription = renderer.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: world.root) { event in
             MainActor.assumeIsolated {
-                guard tick < 720 else { return }
+                guard tick < 840 else { return }
                 precondition(abs(event.deltaTime - 1/60.0) < 0.000001)
                 tick += 1
                 game.touchGas = tick >= 181 && tick < 490
@@ -368,6 +506,18 @@ import Metal
                     game.touchSteer = tick < 650 ? 1 : 0
                     game.touchPullBack = (650..<690).contains(tick) ? 1 : 0
                 }
+                let driver = game.riders[0]
+                if tick == 721 { driver.hit(by: .red) }
+                if (721...730).contains(tick) { game.touchGas = ((tick - 721) / 2).isMultiple(of: 2) }
+                if controller {
+                    game.applyControllerSample(ControllerSample(steer: game.touchSteer, gas: game.touchGas,
+                        brake: game.touchBrake, pullBack: game.touchPullBack, drift: game.touchDrift))
+                    game.touchGas = false
+                    game.touchDrift = false
+                    game.touchBrake = false
+                    game.touchSteer = 0
+                    game.touchPullBack = 0
+                }
                 game.stepPhysics(Float(event.deltaTime))
                 let rider = world.riders[0]
                 let forward = rider.facing.orientation.act(SIMD3<Float>(0, 0, -1))
@@ -381,12 +531,17 @@ import Metal
                 if tick == 719 { precondition(simd_dot(rider.velocity, forward) > 0.1) }
                 if tick == 280 { precondition(rider.velocity.y > 3, "Grounded press must launch the bike") }
                 if (345..<374).contains(tick) && game.hud.status == "MINI-TURBO" { sawReleaseBoost = true }
-                samples.append(Sample(position: rider.body.position, velocity: rider.velocity, phase: game.phase))
+                if tick == 721 { precondition(driver.tumbling && rider.velocity.y > 5) }
+                if tick == 730 { precondition(driver.tumbling && driver.throttleComboActive) }
+                if tick == 839 { precondition(!driver.tumbling && driver.speed > 1) }
+                samples.append(Sample(position: rider.body.position, velocity: rider.velocity, phase: game.phase,
+                    driftStage: driver.referenceDrift.stage, sliding: driver.drifting, boost: driver.referenceEffect,
+                    maneuver: driver.maneuver, tumbling: driver.tumbling, combo: driver.throttleComboActive))
             }
         }
         defer { subscription.cancel() }
-        for _ in 0..<Int(rate * 13) {
-            if tick == 720 { break }
+        for _ in 0..<Int(rate * 15) {
+            if tick == 840 { break }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 do {
                     try renderer.updateAndRender(deltaTime: 1/rate, cameraOutput: output) { _ in continuation.resume() }
@@ -394,7 +549,7 @@ import Metal
             }
             game.updatePresentation(Float(1/rate))
         }
-        precondition(tick == 720, "Physics clock stopped before replay completed")
+        precondition(tick == 840, "Physics clock stopped before replay completed")
         precondition(sawReleaseBoost, "Missing boost after landing and charging")
         game.quitToMenu()
         return samples
