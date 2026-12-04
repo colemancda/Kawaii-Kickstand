@@ -8,17 +8,17 @@ struct ControllerSample {
     var pullBack: Float = 0
     var drift = false
     var item = false
-    var swap = false
+    var aim: Float = 0
     var menu = false
 
     var isActive: Bool {
-        abs(steer) > 0.15 || pullBack > 0.55 || gas || brake || drift || item || swap || menu
+        abs(steer) > 0.15 || pullBack > 0.55 || gas || brake || drift || item || menu
     }
 }
 
 struct ControllerEvents {
     var item = false
-    var swap = false
+    var releaseItem = false
     var menu = false
     var confirm = false
 }
@@ -39,7 +39,7 @@ struct ControllerInputState {
         }
         if next.isActive { usingController = true }
         let events = ControllerEvents(item: next.item && !previous.item,
-                                      swap: next.swap && !previous.swap,
+                                      releaseItem: !next.item && previous.item,
                                       menu: next.menu && !previous.menu,
                                       confirm: next.drift && !previous.drift)
         sample = next
