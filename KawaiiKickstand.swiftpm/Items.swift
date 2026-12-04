@@ -85,7 +85,7 @@ enum RaceItem: String, CaseIterable {
 
     func use(_ index: Int, brake: Bool, field: [Rider], world: RaceWorld) {
         let r = field[index], track = world.track
-        guard r.falling <= 0, r.stun <= 0, !r.items.isEmpty else { return }
+        guard r.falling <= 0, !r.tumbling, r.stun <= 0, !r.items.isEmpty else { return }
         let ahead = field.indices.filter { $0 != index && field[$0].progress(track) > r.progress(track) }
             .sorted { field[$0].progress(track) < field[$1].progress(track) }
         func blocked(_ item: RaceItem) -> Bool {
@@ -186,8 +186,7 @@ enum RaceItem: String, CaseIterable {
                     let p = world.riders[j].body.position + [0,0.76,0]
                     let t = clampf(simd_dot(p-old,delta)/max(1e-7,simd_length_squared(delta)),0,1)
                     if simd_distance(old+delta*t,p) <= 1.18 {
-                        r.slowAfterImpact(to: b.kind == .blue ? 2 : 5); r.stun = b.kind.stun; r.crash = 0.65
-                        r.cancelBoosts(); r.driftCharge = 0; r.driftSeconds = 0
+                        r.hit(by: b.kind)
                         b.life = 0
                         if j == 0 {
                             audio.play(.bump)
