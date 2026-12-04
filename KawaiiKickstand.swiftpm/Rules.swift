@@ -40,7 +40,7 @@ final class Rider {
     var boost: Float = 0, boostTier = 0, turbo: Float = 0, grip: Float = 0
     var grade: Float = 0, s: Float = 0, safeS: Float = 0, distance: Float = 0
     var laps = 0, nextGate = 1, valid = true, lapTime: Float = 0, best: Float? = nil, elapsed: Float = 0
-    var falling: Float = 0, rescue: Float = 0, stall: Float = 0
+    var falling: Float = 0, rescue: Float = 0
     var finishTime: Float? = nil
     var previousPhysicsPosition: SIMD3<Float>?
     var wheelTravel: Float = 0
@@ -89,6 +89,70 @@ final class Rider {
         referenceDrive.limitAfterImpact(to: speed, top: tuning.top)
     }
 
+    private var burnoutPhase = -2
+    private var burnoutRotation = 32768
+    var burningOut: Bool { burnoutPhase >= -1 }
+    var burnoutAngle: Float { Float(burnoutRotation - 32768) * 2 * .pi / 65536 }
+
+    func startBurnout(revs: Float) {
+        burnoutPhase = 2
+        burnoutRotation = 32768
+        referenceDrive.setLaunchRevs(revs)
+    }
+
+    private func stepBurnout() {
+        let step = burnoutPhase < 0 ? -182 : burnoutPhase == 1 ? -364 : 364
+        burnoutRotation += step
+        if burnoutPhase < 0 {
+            if burnoutRotation / 182 == 180 {
+                burnoutPhase = -2
+                burnoutRotation = 32768
+                referenceDrive.finishBurnout()
+            }
+        } else if burnoutPhase == 1 ? burnoutRotation / 364 < 71 : burnoutRotation / 364 >= 110 {
+            burnoutPhase -= 1
+        }
+    }
+
+    private var tumbleTicks = 0
+    private var groundedTumbleTicks = 0
+    private var highTumble = false
+    var tumbling: Bool { tumbleTicks > 0 }
+    var hitLaunchSpeed: Float { (highTumble ? 2.2 : 1.2) * tuning.top / ReferenceDrive.terminalVelocity }
+    var tumbleAngle: Float { Float(tumbleTicks) * (highTumble ? 15 : 10) * .pi / 180 }
+    var throttleComboActive: Bool { referenceDrive.comboTicks > 0 }
+
+    func hit(by ball: RaceItem) {
+        cancelBoosts()
+        driftCharge = 0
+        driftSeconds = 0
+        if isPlayer {
+            highTumble = ball != .green
+            if highTumble { referenceDrive = ReferenceDrive() }
+            referenceDrift = ReferenceDrift()
+            drifting = false
+            maneuver = .forward
+            tumbleTicks = 1
+            groundedTumbleTicks = 0
+        } else {
+            slowAfterImpact(to: ball == .blue ? 2 : 5)
+            stun = ball.stun
+            crash = 0.65
+        }
+    }
+
+    /// Advance one hit update. High tumbles can finish after four ground contacts.
+    private func stepTumble(grounded: Bool) {
+        speed = referenceDrive.tumbleStep(high: highTumble, speed: speed, top: tuning.top)
+        if grounded { groundedTumbleTicks += 1 }
+        if tumbleTicks >= (highTumble ? 228 : 104) || (highTumble && groundedTumbleTicks >= 4) {
+            referenceDrive.finishTumble(high: highTumble)
+            tumbleTicks = 0
+        } else { tumbleTicks += 1 }
+        steer = 0
+        slip = 0
+    }
+
     enum Maneuver { case forward, pivot, reverse }
     private(set) var maneuver = Maneuver.forward
     var signedSpeed: Float { maneuver == .reverse ? -speed : speed }
@@ -110,7 +174,7 @@ final class Rider {
         let previous = maneuver
         let scale = tuning.top / ReferenceDrive.terminalVelocity
         maneuver = .forward
-        if grounded && input.brake && stun <= 0 && rescue <= 0 && stall <= 0 && crash <= 0 {
+        if grounded && input.brake && stun <= 0 && rescue <= 0 && !burningOut && crash <= 0 {
             if input.gas && max(speed, groundSpeed) <= scale {
                 maneuver = .pivot
             } else if !input.gas && input.pullBack > (previous == .reverse ? 29.0 / 53 : 49.0 / 53)
@@ -146,7 +210,17 @@ final class Rider {
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
     @discardableResult
     func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true,
-               frontShoulder: Float = 0, rearShoulder: Float = 0) -> Bool {
+               frontShoulder: Float = 0, rearShoulder: Float = 0, manualGas: Bool? = nil) -> Bool {
+        if isPlayer {
+            referenceDrive.samplePedal(manualGas ?? input.gas)
+            if burningOut { stepBurnout(); return false }
+            if tumbling {
+                _ = referenceDrift.update(pressed: input.drift, steer: 0, grounded: grounded, canHop: false, canSlide: false)
+                let launch = tumbleTicks == 1 && grounded
+                stepTumble(grounded: grounded)
+                return launch
+            }
+        }
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
         let shoulder: Float = isPlayer ? (0.35 * frontShoulder + 0.65 * rearShoulder) : (off ? 1 : 0)
@@ -156,6 +230,7 @@ final class Rider {
         if isPlayer && maneuverStep(input, grounded: grounded, groundSpeed: groundSpeed, dt: dt) { return false }
         let charged = driftTier(driftCharge, driftSeconds)
         var hop = false
+        var releaseTurbo = false
         var turn = steer
         if isPlayer {
             let available = !input.brake && stun <= 0 && crash <= 0 && rescue <= 0 && !isBoosting
@@ -167,7 +242,7 @@ final class Rider {
                 let side = referenceDrift.direction
                 turn = side * (0.75 + 0.25 * steer * side)
             }
-            if action == .miniTurbo { referenceDrive.activate(.mini) }
+            releaseTurbo = action == .miniTurbo
         } else {
             if driftHeld && !held && !input.brake && (eligible || off) && charged > 0 && boost <= 0 && turbo <= 0 {
                 boost = driftTiers[charged - 1].duration; boostTier = charged
@@ -207,9 +282,15 @@ final class Rider {
         } else {
             speed = clampf(speed + (accel - drag - regain + boostForce + hill) * dt, 0, max(targetMax, speed))
         }
+        if releaseTurbo { referenceDrive.activate(.mini) }
         acceleration = (speed - before) / max(dt, 1e-4)
         boost = max(0, boost - dt); turbo = max(0, turbo - dt); grip = max(0, grip - dt)
         var yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1 + 0.24 * (1 - shoulder) : 1)
+        if isPlayer && grounded && !drifting {
+            let yaw = referenceDrive.roadYaw(steer: steer, groundSpeed: groundSpeed, top: t.top, braking: input.brake)
+            heading = wrap(heading + yaw * garage.spec.steeringScale * yawGain * (1 - 0.30 * frontShoulder), 2 * .pi)
+            return hop
+        }
         if isPlayer {
             let steeringGain: Float = input.brake ? 1.38 : abs(turn) >= 45.0 / 53.0 ? 1.40 : 1.25
             yawGain *= steeringGain * (1 - 0.30 * frontShoulder) * (grounded ? 1 : 0.5)
@@ -238,6 +319,8 @@ final class Rider {
     }
 
     func resetDrive() {
+        tumbleTicks = 0
+        burnoutPhase = -2
         maneuver = .forward
         referenceDrive = ReferenceDrive()
         referenceDrift = ReferenceDrift()
@@ -285,7 +368,7 @@ struct StartGrid {
     var launch: String? = nil
     var notice: Float = 0
 
-    private var revs: Float = 0
+    private(set) var revs: Float = 0
     private var armed = false
     private var overRevved = false
     private var ticksLeft = 180
@@ -315,7 +398,7 @@ struct StartGrid {
         guard ticksLeft == 0 else { return nil }
         notice = 1.05
         if armed { launch = "boost"; return 80.0 / 60 }
-        if overRevved { launch = "stall"; return -0.85 }
+        if overRevved { launch = "stall"; return -1 }
         launch = "normal"
         return 0
     }
