@@ -10,6 +10,7 @@ import Metal
     }
 
     @MainActor static func main() async throws {
+        verifyGarageProfiles()
         try verifyCornering()
         verifyDriveBands()
         verifyDriftSequence()
@@ -29,7 +30,50 @@ import Metal
                              simd_distance(a.velocity, b.velocity) < 0.001, "Diverged at tick \(index + 1), \(rate) Hz")
             }
         }
+        for key in GarageKey.all where key != GarageKey(rider: .girl, ride: "bike") {
+            _ = try await run(rate: 60, key: key)
+        }
+        print("Verified all six rider and vehicle combinations.")
         print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyGarageProfiles() {
+        var launchTicks: [String: Int] = [:]
+        var radii: [String: Float] = [:]
+        for spec in rides {
+            let key = GarageKey(rider: .boy, ride: spec.id)
+            let rider = Rider(id: "garage", isPlayer: true, garage: key, paint: 0)
+            func step(_ controls: Controls) {
+                rider.drive(controls, dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
+            }
+            var tick = 0
+            while rider.speed < 20 && tick < 480 {
+                step(Controls(gas: true))
+                tick += 1
+            }
+            precondition(tick < 480)
+            launchTicks[spec.id] = tick
+            var distance: Float = 0
+            for _ in 0..<60 {
+                step(Controls(steer: 1, gas: true))
+                distance += rider.speed / 60
+            }
+            radii[spec.id] = distance / rider.heading
+            for _ in 0..<480 { step(Controls(gas: true)) }
+            let cruise = rider.speed
+            precondition(abs(cruise - 36 * spec.top) < 0.02)
+            var stoppingDistance: Float = 0
+            for _ in 0..<300 where rider.speed > 0 {
+                step(Controls(brake: true))
+                stoppingDistance += rider.speed / 60
+            }
+            precondition(rider.speed == 0 && stoppingDistance > 0)
+            print(spec.name, "0–72 km/h ticks", tick, "radius", radii[spec.id]!, "cruise km/h", cruise * 3.6, "stop metres", stoppingDistance)
+        }
+        for pair in [("scooter", "dirt"), ("dirt", "bike"), ("bike", "cruiser")] {
+            precondition(launchTicks[pair.0]! < launchTicks[pair.1]!)
+            precondition(radii[pair.0]! < radii[pair.1]!)
+        }
     }
 
     static func verifyCornering() throws {
@@ -46,7 +90,6 @@ import Metal
         }
         func bike(at entry: Float) -> Rider {
             let rider = Rider(id: "turn-test", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
-            rider.tuning.top *= rider.garage.spec.top
             for _ in 0..<480 where rider.speed < entry {
                 rider.drive(Controls(gas: true), dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
             }
@@ -131,7 +174,6 @@ import Metal
         precondition(turbo.max()! > 36)
 
         let rider = Rider(id: "boost-test", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
-        rider.tuning.top *= rider.garage.spec.top
         func step(brake: Bool = false) {
             rider.drive(Controls(gas: !brake, brake: brake), dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
         }
@@ -212,7 +254,6 @@ import Metal
         root.addChild(floor)
         let key = GarageKey(rider: .girl, ride: "bike")
         let rider = Rider(id: "reference", isPlayer: true, garage: key, paint: 0)
-        rider.tuning.top *= key.spec.top
         let bike = RiderEntity(model: Entity(), spec: key.spec, paint: 0)
         bike.place(at: [0, 0.02, 0], heading: 0)
         root.addChild(bike.body)
@@ -260,7 +301,7 @@ import Metal
         preconditionFailure("Failed to stop on the straight")
     }
 
-    @MainActor static func run(rate: Double) async throws -> [Sample] {
+    @MainActor static func run(rate: Double, key: GarageKey = GarageKey(rider: .girl, ride: "bike")) async throws -> [Sample] {
         let device = MTLCreateSystemDefaultDevice()!
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: 32, height: 32, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead, .shaderWrite]
@@ -268,6 +309,8 @@ import Metal
         let renderer = try RealityRenderer()
         let game = GameModel()
         game.courseID = "meadow"
+        game.selectRider(key.rider)
+        game.rideID = key.ride
         game.start()
         while game.phase == .loading { try await Task.sleep(nanoseconds: 10_000_000) }
         guard let world = game.world else { fatalError(game.loadError ?? "Load failed") }
