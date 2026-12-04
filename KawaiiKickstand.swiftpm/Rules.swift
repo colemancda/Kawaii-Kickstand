@@ -45,7 +45,11 @@ final class Rider {
     var previousPhysicsPosition: SIMD3<Float>?
     var wheelTravel: Float = 0
     var acceleration: Float = 0
-    var items: [RaceItem] = []
+    var item: RaceItem?
+    var roulette = 0, flask = 0, starfruit = 0, shrink = 0, phaseTicks = 0, spin = 0
+    var cpuItemTicks = 0, cpuUses = 0
+    var immune: Bool { starfruit > 0 || phaseTicks > 0 || rescue > 0 || falling > 0 }
+    var canCollect: Bool { item == nil && roulette == 0 && falling <= 0 }
     var itemDelay: Float = 0, stun: Float = 0, crash: Float = 0
 
     init(id: String, isPlayer: Bool, garage: GarageKey, paint: Int) {
@@ -221,6 +225,7 @@ final class Rider {
                 return launch
             }
         }
+        if spin > 0 { spin -= 1; speed *= 0.94; return false }
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
         let shoulder: Float = isPlayer ? (0.35 * frontShoulder + 0.65 * rearShoulder) : (off ? 1 : 0)
@@ -259,7 +264,7 @@ final class Rider {
             driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
         let turboOn = turbo > 0, boosting = isBoosting || referenceDrive.boostPower > 0
-        let maxSpeed = t.top + (t.gravel - t.top) * shoulder
+        let maxSpeed = (t.top + (t.gravel - t.top) * shoulder) * (shrink > 0 ? 0.6 : starfruit > 0 ? 1.25 : 1)
         let accel: Float
         if isPlayer {
             // Ground contact can change motion independently of the throttle setting.
