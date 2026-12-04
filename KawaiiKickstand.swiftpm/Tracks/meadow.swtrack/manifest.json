@@ -1264,6 +1264,18 @@
           "scale": 4.35
         }
       ]
+    },
+    {
+      "model": "assets/pond-crossing.usdz",
+      "placements": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg",
