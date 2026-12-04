@@ -165,6 +165,9 @@ final class RaceWorld {
         let course = try await Entity(contentsOf: courseURL)
         RaceWorld.applyCourseMaterials(course, surfaceColors: bundle.manifest.surfaceColors ?? [:])
         world.root.addChild(course)
+        for puddle in track.file.mudPuddles ?? [] {
+            world.root.addChild(try mudSurface(puddle, track: track))
+        }
 
         // Optional scenery lives in this .swtrack folder; one source can have many placements.
         let scenery = Entity()
@@ -276,6 +279,46 @@ final class RaceWorld {
         world.camera.camera.far = 3000
         world.riders[0].body.addChild(world.camera)
         return world
+    }
+
+    /// Matte silt at the perimeter surrounds a darker, glossy wet center.
+    private static func mudSurface(_ puddle: TrackFile.MudPuddle, track: Track) throws -> Entity {
+        let root = Entity()
+        root.name = "Mud puddle"
+        let segments = 48
+        var inner: [SIMD3<Float>] = []
+        for (band, fraction) in [Float(0), 0.48, 0.84, 1].enumerated() {
+            let ring = (0..<segments).map { i -> SIMD3<Float> in
+                let angle = Float(i) * 2 * .pi / Float(segments)
+                let radius = fraction * puddle.rim(angle)
+                let s = puddle.distance + puddle.halfLength * radius * sin(angle)
+                let d = puddle.lateral + puddle.halfWidth * radius * cos(angle)
+                return track.point(s, d).position + [0, 0.055, 0]
+            }
+            if band > 0 {
+                var indices: [UInt32] = []
+                for i in 0..<segments {
+                    let a = UInt32(i), b = UInt32((i + 1) % segments)
+                    let c = a + UInt32(segments), d = b + UInt32(segments)
+                    indices += [a, c, d]
+                    if band > 1 { indices += [a, d, b] }
+                }
+                var mesh = MeshDescriptor()
+                mesh.positions = .init(inner + ring)
+                mesh.normals = .init(Array(repeating: [0, 1, 0], count: segments * 2))
+                mesh.primitives = .triangles(indices)
+                let edge = band == 3
+                let color = edge ? UIColor(red: 0.48, green: 0.31, blue: 0.19, alpha: 1)
+                                 : UIColor(red: 0.42, green: 0.26, blue: 0.14, alpha: 1)
+                var material = PhysicallyBasedMaterial()
+                material.baseColor.tint = color
+                material.roughness = edge ? 0.88 : 0.38
+                material.specular = edge ? 0.16 : 0.30
+                root.addChild(ModelEntity(mesh: try MeshResource.generate(from: [mesh]), materials: [material]))
+            }
+            inner = ring
+        }
+        return root
     }
 
     /// Course meshes are named by their browser material: `unlit_<hex>_<roughness>_<opacity>` were
