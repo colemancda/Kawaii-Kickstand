@@ -17,6 +17,8 @@ final class RiderEntity {
     let bank = Entity()
     let model: Entity
     var wheels: [(entity: Entity, base: simd_quatf, radius: Float)] = []
+    private(set) var frontAxle = SIMD3<Float>(0, 0, -0.65)
+    private(set) var rearAxle = SIMD3<Float>(0, 0, 0.65)
     static let radius: Float = 0.42
 
     init(model: Entity, spec: RideSpec, paint: Int) {
@@ -29,6 +31,10 @@ final class RiderEntity {
         bank.addChild(holder)
         for wheel in spec.wheels {
             if let e = model.findEntity(named: wheel.name) { wheels.append((e, e.orientation, wheel.radius)) }
+        }
+        if let front = model.findEntity(named: "FrontWheel"), let rear = model.findEntity(named: "RearWheel") {
+            frontAxle = front.position(relativeTo: facing)
+            rearAxle = rear.position(relativeTo: facing)
         }
         if spec.paintable, let color = paintOptions[paint].color, let panels = model.findEntity(named: "PaintPanels") {
             visitModels(panels) { e, component in
