@@ -137,9 +137,20 @@ final class RaceWorld {
     let sky = Entity()
     let track: Track
     private(set) var waterfalls: [CastleWaterfall] = []
+    private var windmillRotors: [Entity] = []
+    private var windmillAngle: Float = 0
     var riders: [RiderEntity] = []
 
     private init(track: Track) { self.track = track }
+
+    func updateScenery(_ dt: Float) {
+        for waterfall in waterfalls { waterfall.update(dt) }
+        guard !windmillRotors.isEmpty else { return }
+        // Six revolutions per minute around the authored local shaft.
+        windmillAngle = (windmillAngle + dt * .pi / 5).truncatingRemainder(dividingBy: 2 * .pi)
+        let rotation = simd_quatf(angle: windmillAngle, axis: [0, 1, 0])
+        for rotor in windmillRotors { rotor.orientation = rotation }
+    }
 
     static func build(courseID: String, garages: [(GarageKey, Int)]) async throws -> RaceWorld {
         let track = try loadTrack(courseID)
@@ -174,6 +185,9 @@ final class RaceWorld {
                 // Preserve the imported model’s axis conversion and authored scale.
                 let object = Entity()
                 object.addChild(template.clone(recursive: true))
+                if let rotor = object.findEntity(named: "WindmillRotor") {
+                    world.windmillRotors.append(rotor)
+                }
                 object.position = SIMD3(placement.position[0], placement.position[1], placement.position[2])
                 object.orientation = simd_quatf(angle: placement.rotationY ?? 0, axis: [0, 1, 0])
                 let scale = placement.scale ?? 1
