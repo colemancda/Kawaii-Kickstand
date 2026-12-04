@@ -44,9 +44,12 @@ final class GameModel {
     @ObservationIgnored var touchGas = false
     @ObservationIgnored var touchPullBack: Float = 0
     @ObservationIgnored var touchBrake = false
-    @ObservationIgnored var touchDrift = false
+    @ObservationIgnored var touchDrift = false {
+        didSet { if touchDrift && !oldValue && !usingController && phase == .racing { pendingHop = true } }
+    }
+    @ObservationIgnored private var pendingHop = false
 
-    @ObservationIgnored private var riders: [Rider] = []
+    @ObservationIgnored private(set) var riders: [Rider] = []
     @ObservationIgnored private var grid = StartGrid()
     @ObservationIgnored private var hudClock: Float = 0
     @ObservationIgnored var raceSubscriptions: [EventSubscription] = []
@@ -85,7 +88,12 @@ final class GameModel {
             usingController = false
             return
         }
-        let events = controllerState.update(connected: true, sample: sample(pad))
+        applyControllerSample(sample(pad))
+    }
+
+    func applyControllerSample(_ sample: ControllerSample) {
+        if sample.drift && !controllerState.sample.drift && phase == .racing { pendingHop = true }
+        let events = controllerState.update(connected: true, sample: sample)
         if controllerState.usingController && !usingController {
             touchSteer = 0; touchGas = false; touchBrake = false; touchDrift = false; touchPullBack = 0
         }
@@ -123,6 +131,7 @@ final class GameModel {
     @ObservationIgnored private lazy var audio = RaceAudio()
 
     func start() {
+        pendingHop = false
         audio.stop()
         raceGeneration += 1
         let generation = raceGeneration
@@ -177,6 +186,7 @@ final class GameModel {
     }
 
     func togglePause() {
+        pendingHop = false
         guard let world else { return }
         if phase == .racing || phase == .countdown {
             audio.stop()
@@ -216,13 +226,15 @@ final class GameModel {
     func stepPhysics(_ dt: Float) {
         guard let world, phase == .countdown || phase == .racing || phase == .finished else { return }
         let track = world.track
-        let input = readControls()
+        var input = readControls()
+        input.drift = input.drift || pendingHop
+        pendingHop = false
 
         if phase == .countdown {
             let launch = grid.tickReference(gas: input.gas)
             if let launch {
                 if launch > 0 { riders[0].rocketStart(duration: launch) }
-                if launch < 0 { riders[0].stall = -launch }
+                if launch < 0 { riders[0].startBurnout(revs: grid.revs) }
                 phase = .racing
             }
             for (r, e) in zip(riders, world.riders) {
@@ -275,7 +287,6 @@ final class GameModel {
             var c = r.isPlayer ? input : aiControls(r, position: pos, track: track, others: riders)
             if r.isPlayer && autoAccelerate && !c.brake { c.gas = true }
             if r.finishTime != nil || phase == .finished { c = Controls(steer: 0, gas: false, brake: !r.isPlayer || r.finishTime != nil, drift: false) }
-            if r.stall > 0 { r.stall -= dt; c.gas = false }
             if r.stun > 0 { c.gas = false; c.drift = false; c.steer *= 0.52 }
 
             // A rail or wall the physics body ran into slows the rider to its real speed.
@@ -285,7 +296,7 @@ final class GameModel {
                 r.slowAfterImpact(to: actual)
             }
 
-            if phase == .racing, r.finishTime == nil, !c.brake, r.stun <= 0,
+            if phase == .racing, r.finishTime == nil, !c.brake, !r.tumbling, r.stun <= 0,
                !r.isBoosting, let previous = r.previousPhysicsPosition,
                track.file.rampLips?.contains(where: { $0.crossed(from: previous, to: pos) }) == true {
                 r.boost = 0.24
@@ -312,14 +323,14 @@ final class GameModel {
                 }
             }
             let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded,
-                              frontShoulder: frontShoulder, rearShoulder: rearShoulder)
+                              frontShoulder: frontShoulder, rearShoulder: rearShoulder, manualGas: input.gas)
             if r.isPlayer && phase == .racing && !wasBoosting && r.isBoosting { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.signedSpeed / sqrt(1 + r.grade * r.grade)
             if hop {
                 // A consistent 23 cm hop on courses with different gravity.
                 let gravity = track.file.gravity ?? 9.81
-                v.y += sqrt(2 * gravity * 0.23)
+                v.y += r.tumbling ? r.hitLaunchSpeed : sqrt(2 * gravity * 0.23)
             }
             v.x = sin(r.travel) * horizontal
             v.z = -cos(r.travel) * horizontal
@@ -378,6 +389,10 @@ final class GameModel {
             if r.falling > 0 {
                 let t = 1 - r.falling / track.fallDelay
                 e.bank.orientation *= simd_quatf(angle: 5*t, axis: [0.8,0.2,0.56])
+            } else if r.burningOut {
+                e.bank.orientation *= simd_quatf(angle: r.burnoutAngle, axis: [0,1,0])
+            } else if r.tumbling {
+                e.bank.orientation *= simd_quatf(angle: r.tumbleAngle, axis: [1,0,0])
             } else if r.crash > 0 {
                 let t = 1 - r.crash / 0.65
                 e.bank.orientation *= simd_quatf(angle: 2 * .pi * t, axis: [0,1,0])
@@ -460,6 +475,8 @@ final class GameModel {
         else if player.boost > 0 { h.status = off ? "RUNOFF · DRIFT BOOST" : (player.boostTier > 0 ? driftTiers[player.boostTier - 1].name : "BOOST"); h.statusRGB = player.boostTier > 0 ? driftTiers[player.boostTier - 1].rgb : nil }
         else if tier > 0 && player.drifting { h.status = "\(driftTiers[tier - 1].name) READY · RELEASE DRIFT"; h.statusRGB = driftTiers[tier - 1].rgb }
         else if player.drifting { h.status = "COUNTERSTEER · \(player.referenceDrift.stage)/2" }
+        else if player.tumbling { h.status = "HIT" }
+        else if player.throttleComboActive { h.status = "THROTTLE COMBO" }
         else if off { h.status = "RUNOFF · GRIP REDUCED" }
         else if !player.valid { h.status = "LAP INVALID · REJOIN TRACK" }
         if let itemWorld, itemWorld.noteTime > 0, h.status.isEmpty { h.status = itemWorld.note }
