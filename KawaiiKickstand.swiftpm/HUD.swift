@@ -29,21 +29,34 @@ struct HUDView: View {
                 HStack(spacing: 18) {
                     gauge(String(format: "%03d", h.speedKmh), "KM/H", lime)
                     gauge(formatTime(h.lapTime), "LAP TIMER")
-                    gauge("\(h.place) / 4", "POSITION")
+                    gauge("\(h.place) / \(h.fieldCount)", "POSITION")
                     gauge("\(h.lap) / \(lapsToWin)", "LAP")
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8).background(panel, in: RoundedRectangle(cornerRadius: 7))
             }
             .padding(.horizontal, 14).padding(.top, 10)
             HStack(spacing: 8) {
-                Text(h.items.first ?? "Empty").padding(7).background(panel, in: RoundedRectangle(cornerRadius: 5))
-                if game.usingController {
-                    Text("2 · " + (h.items.count > 1 ? h.items[1] : "Empty")).padding(7).background(panel, in: RoundedRectangle(cornerRadius: 5)).opacity(h.items.count < 2 ? 0.5 : 1)
-                } else {
-                    Button { game.swapItems() } label: {
-                        Text("2 · " + (h.items.count > 1 ? h.items[1] : "Empty")).padding(7).background(panel, in: RoundedRectangle(cornerRadius: 5))
-                    }.disabled(h.items.count < 2).opacity(h.items.count < 2 ? 0.5 : 1)
+                if let item = h.item {
+                    Image("toy-" + String(RaceItem.allCases.firstIndex(of:item)! + 1))
+                        .resizable().scaledToFit().frame(width:48,height:48)
+                    Text(h.rolling ? "Roulette" : item.label)
+                } else { Text("Empty") }
+                if let held = h.activeItem { Text("\(held.label) ×\(h.deployed)") }
+                if h.flaskFraction > 0 { ProgressView(value:h.flaskFraction).frame(width:60) }
+                #if DEBUG
+                if game.phase == .racing {
+                    Menu("Item lab") {
+                        Picker("Item",selection:Binding(get:{game.showcaseItem},set:{game.showcaseItem=$0})) {
+                            ForEach(RaceItem.allCases,id:\.self) { Text($0.label).tag($0) }
+                        }
+                        Picker("Position",selection:Binding(get:{game.showcaseRank},set:{game.showcaseRank=$0})) {
+                            ForEach(1...RaceGrid.slots.count,id:\.self) { Text(String($0)).tag($0) }
+                        }
+                        Button("Reproduce pickup") { game.showcase(collision:false) }
+                        Button("Reproduce collision") { game.showcase(collision:true) }
+                    }
                 }
+                #endif
                 Spacer()
             }.font(mono(11, .bold)).foregroundStyle(cyan).padding(.horizontal, 14).padding(.top, 6)
             if let countdown = h.countdown {
@@ -83,7 +96,7 @@ struct HUDView: View {
 struct MiniMap: View {
     let outline: [SIMD2<Float>]
     let dots: [SIMD2<Float>]
-    private let colors: [Color] = [lime, Color(red: 0.41, green: 0.80, blue: 0.92), Color(red: 1.0, green: 0.71, blue: 0.40), Color(red: 0.82, green: 0.64, blue: 1.0)]
+    private let colors: [Color] = [lime, Color(red: 0.41, green: 0.80, blue: 0.92), Color(red: 1.0, green: 0.71, blue: 0.40), Color(red: 0.82, green: 0.64, blue: 1.0), .pink, .mint, .yellow, .white]
 
     var body: some View {
         Canvas { ctx, size in
@@ -120,13 +133,9 @@ struct TouchControls: View {
                 }
                 Spacer()
                 HStack(spacing: 12) {
-                    Button { game.useItem() } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: "circle.hexagongrid.fill").font(.system(size: 22, weight: .bold))
-                            Text("ITEM").font(mono(9, .bold))
-                        }.foregroundStyle(.white).frame(width: 65, height: 65)
-                            .background(panel, in: Circle()).overlay(Circle().stroke(cyan.opacity(0.45), lineWidth: 1.5))
-                    }.disabled(game.hud.items.isEmpty).opacity(game.hud.items.isEmpty ? 0.55 : 1)
+                    HoldButton(icon:"shippingbox.fill", label:"ITEM", size:65,
+                               onChange:{ game.itemInput($0,aim:game.touchItemAim) },
+                               onPull:{ game.touchItemAim = clampf(Float(-$0/30),-1,1) })
                     HoldButton(icon: "arrow.down", label: "BRAKE", size: 74, onChange: { game.touchBrake = $0 },
                                onPull: { game.touchPullBack = clampf(Float($0 / 24), 0, 1) })
                     hold("wind", "DRIFT") { game.touchDrift = $0 }
@@ -200,9 +209,9 @@ struct MenuCard: View {
                     .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
                 Text("At low speed, hold gas and brake to pivot with steering. Reverse by sliding Brake down, holding R, or holding LT and pulling the stick back.")
                     .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
-                Text("Controller: Left stick steer · RT gas · LT brake · A drift/start · X item · Y swap · Menu pause")
+                Text("Controller: Left stick steer · RT gas · LT brake · A drift/start · X item · Menu pause")
                     .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
-                Text("Keyboard: W/↑ gas · S/↓ brake · A D/← → steer · Space drift · E item · Q swap").font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
+                Text("Keyboard: W/↑ gas · S/↓ brake · A D/← → steer · Space drift · E item").font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
             }
             .padding(26)
         }
