@@ -78,6 +78,17 @@ import Metal
                 press(false,aim:item == .cone ? 1 : 0)
                 precondition(items.carried(0).isEmpty)
                 if item == .cone { tick(42); precondition(items.actors.first?.motion == .planted) }
+                if item == .crate {
+                    let trap = items.actors.first!
+                    let disguise = trap.entity.findEntity(named: "disguise")
+                    let jack = trap.entity.findEntity(named: "surprise")
+                    precondition(disguise?.isEnabled == true && jack?.isEnabled == false)
+                    trap.entity.position = world.riders[1].body.position + [0, 0.66, 0]
+                    tick()
+                    precondition(trap.motion == .opening && disguise?.isEnabled == false && jack?.isEnabled == true)
+                    tick(25)
+                    precondition(trap.spent)
+                }
                 if item == .blue {
                     tick(); precondition(items.actors.first?.target == 7)
                     field[5].s = field[7].s+5; tick(); precondition(items.actors.first?.target == 5)
