@@ -81,7 +81,7 @@ enum RaceItem: String, CaseIterable {
         func blocked(_ item: RaceItem) -> Bool {
             switch item {
             case .blue: ahead.isEmpty
-            case .turbo: brake || r.boost > 0 || r.turbo > 0
+            case .turbo: brake || r.isBoosting
             case .grip: r.grip > 0
             default: false
             }
@@ -90,7 +90,7 @@ enum RaceItem: String, CaseIterable {
         let item = r.items[slot]
         guard !blocked(item) else { if index == 0 { report(item == .blue ? "BLUE BALL · NO LEADER AHEAD" : "ITEM NOT READY") }; return }
         r.items.remove(at: slot)
-        if item == .turbo { r.turbo = 1.25 }
+        if item == .turbo { r.useTurbo() }
         else if item == .grip { r.grip = 4 }
         else {
             let backward = brake && item != .blue
@@ -177,7 +177,7 @@ enum RaceItem: String, CaseIterable {
                     let t = clampf(simd_dot(p-old,delta)/max(1e-7,simd_length_squared(delta)),0,1)
                     if simd_distance(old+delta*t,p) <= 1.18 {
                         r.slowAfterImpact(to: b.kind == .blue ? 2 : 5); r.stun = b.kind.stun; r.crash = 0.65
-                        r.boost = 0; r.turbo = 0; r.driftCharge = 0; r.driftSeconds = 0
+                        r.cancelBoosts(); r.driftCharge = 0; r.driftSeconds = 0
                         b.life = 0
                         if j == 0 {
                             audio.play(.bump)
