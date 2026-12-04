@@ -6,7 +6,7 @@ struct ReferenceDrive {
     static let limit: Float = 320
     static let increments: [Float] = [2, 2, 2, 1.6, 1.4, 1.2, 1, 0.8, 0.6, 0.4]
     private static let friction: Float = 0.12 * 5800
-    private static let terminalVelocity = limit * limit / (25 * friction)
+    static let terminalVelocity = limit * limit / (25 * friction)
 
     private(set) var throttleSpeed: Float = 0
     enum Boost { case mini, turbo, rocket }
