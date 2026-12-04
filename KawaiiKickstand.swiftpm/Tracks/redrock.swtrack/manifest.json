@@ -1121,8 +1121,5 @@
       ]
     }
   ],
-  "panorama": "horizon.jpg",
-  "surfaceColors": {
-    "lit_c18a63_95_100": "B76F45"
-  }
+  "panorama": "horizon.jpg"
 }
