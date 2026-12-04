@@ -53,7 +53,8 @@ final class Rider {
         self.id = id; self.isPlayer = isPlayer; self.garage = garage; self.paint = paint
     }
     private var referenceDrive = ReferenceDrive()
-    private var usesReferenceDrive: Bool { isPlayer && garage.ride == "bike" }
+    private(set) var referenceDrift = ReferenceDrift()
+    var usesReferenceDrive: Bool { isPlayer && garage.ride == "bike" }
 
     func slowAfterImpact(to limit: Float) {
         speed = min(speed, limit)
@@ -74,24 +75,39 @@ final class Rider {
     }
 
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
-    func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float) {
+    @discardableResult
+    func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true) -> Bool {
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
         let held = input.drift, eligible = !input.brake && !off && speed >= driftMinSpeed
-        let released = driftHeld && !held
         if input.brake { boost = 0; turbo = 0 }
         if boost <= 0 { boostTier = 0 }
         let charged = driftTier(driftCharge, driftSeconds)
-        if released && !input.brake && (eligible || off) && charged > 0 && boost <= 0 && turbo <= 0 {
-            boost = driftTiers[charged - 1].duration; boostTier = charged
+        var hop = false
+        var turn = steer
+        if usesReferenceDrive {
+            let available = !input.brake && stun <= 0 && crash <= 0 && rescue <= 0 && boost <= 0 && turbo <= 0
+            let action = referenceDrift.update(pressed: held, steer: input.steer, grounded: grounded,
+                                               canHop: available, canSlide: eligible)
+            hop = action == .hop
+            drifting = referenceDrift.sliding
+            if drifting {
+                let side = referenceDrift.direction
+                turn = side * (0.75 + 0.25 * steer * side)
+            }
+            if action == .miniTurbo { boost = 31.0 / 60; boostTier = 1 }
+        } else {
+            if driftHeld && !held && !input.brake && (eligible || off) && charged > 0 && boost <= 0 && turbo <= 0 {
+                boost = driftTiers[charged - 1].duration; boostTier = charged
+            }
+            drifting = held && eligible && abs(input.steer) > 0.18 && boost <= 0 && turbo <= 0
         }
         driftHeld = held
-        drifting = held && eligible && abs(input.steer) > 0.18 && boost <= 0 && turbo <= 0
-        let targetSlip = drifting ? -steer * t.driftAngle : 0
+        let targetSlip = drifting ? -turn * t.driftAngle : 0
         let gripping = !off && grip > 0
         slip += (targetSlip - slip) * (1 - exp(-(drifting ? 5 : gripping ? 13 : 8) * dt))
         if !drifting && abs(slip) < 0.001 { slip = 0 }
-        if drifting {
+        if drifting && !usesReferenceDrive {
             driftSeconds += dt
             driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
@@ -122,7 +138,8 @@ final class Rider {
         acceleration = (speed - before) / max(dt, 1e-4)
         boost = max(0, boost - dt); turbo = max(0, turbo - dt); grip = max(0, grip - dt)
         let yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1.24 : 1)
-        heading = wrap(heading + steer * t.turn * yawGain * (speed / (speed + 5)) / (1 + speed * 0.061) * dt, 2 * .pi)
+        heading = wrap(heading + turn * t.turn * yawGain * (speed / (speed + 5)) / (1 + speed * 0.061) * dt, 2 * .pi)
+        return hop
     }
 
     /// Track the rider's place on the course from its physics position: laps, gates, safe point.
@@ -146,6 +163,7 @@ final class Rider {
 
     func resetDrive() {
         referenceDrive = ReferenceDrive()
+        referenceDrift = ReferenceDrift()
         previousPhysicsPosition = nil
         speed = 0; steer = 0; slip = 0; drifting = false; driftHeld = false
         driftCharge = 0; driftSeconds = 0; boost = 0; boostTier = 0; turbo = 0
