@@ -1,0 +1,629 @@
+{
+  "format": "swtrack",
+  "version": 1,
+  "id": "rainbow",
+  "name": "Rainbow Road",
+  "course": "course.usdz",
+  "data": "track.json",
+  "scenery": [
+    {
+      "model": "assets/celestial-tree.usdz",
+      "placements": [
+        {
+          "position": [
+            9.0712,
+            54.0564,
+            122.474
+          ],
+          "rotationY": 1.8305,
+          "scale": 0.8278
+        },
+        {
+          "position": [
+            -55.7631,
+            62.9706,
+            126.0992
+          ],
+          "rotationY": 4.7868,
+          "scale": 0.8473
+        },
+        {
+          "position": [
+            -62.8893,
+            62.9706,
+            119.9199
+          ],
+          "rotationY": 5.8862,
+          "scale": 0.8213
+        },
+        {
+          "position": [
+            -227.8171,
+            78.0411,
+            77.3187
+          ],
+          "rotationY": 1.9158,
+          "scale": 0.7388
+        },
+        {
+          "position": [
+            -222.3529,
+            78.0411,
+            76.1969
+          ],
+          "rotationY": 5.4078,
+          "scale": 0.7153
+        },
+        {
+          "position": [
+            -236.6648,
+            78.0411,
+            87.28
+          ],
+          "rotationY": 1.1068,
+          "scale": 0.8885
+        },
+        {
+          "position": [
+            -226.5418,
+            78.0411,
+            69.828
+          ],
+          "rotationY": 3.2372,
+          "scale": 1.0192
+        },
+        {
+          "position": [
+            -243.8233,
+            81.3927,
+            -32.8484
+          ],
+          "rotationY": 0.0986,
+          "scale": 0.8836
+        },
+        {
+          "position": [
+            17.0514,
+            70.6912,
+            -74.9063
+          ],
+          "rotationY": 0.4959,
+          "scale": 0.7779
+        },
+        {
+          "position": [
+            22.0498,
+            70.6912,
+            -59.131
+          ],
+          "rotationY": 4.4436,
+          "scale": 0.905
+        },
+        {
+          "position": [
+            12.9459,
+            70.6912,
+            -68.3774
+          ],
+          "rotationY": 6.0656,
+          "scale": 1.0228
+        },
+        {
+          "position": [
+            19.261,
+            70.6912,
+            -52.9548
+          ],
+          "rotationY": 2.2158,
+          "scale": 0.8691
+        },
+        {
+          "position": [
+            33.048,
+            83.2354,
+            -126.2613
+          ],
+          "rotationY": 0.4802,
+          "scale": 0.7844
+        },
+        {
+          "position": [
+            24.8338,
+            83.2354,
+            -128.0256
+          ],
+          "rotationY": 2.2492,
+          "scale": 0.7767
+        },
+        {
+          "position": [
+            162.5124,
+            92.1171,
+            -119.0013
+          ],
+          "rotationY": 0.7874,
+          "scale": 0.8597
+        },
+        {
+          "position": [
+            280.5528,
+            81.3377,
+            -153.0462
+          ],
+          "rotationY": 1.0406,
+          "scale": 1.0411
+        },
+        {
+          "position": [
+            283.8327,
+            81.3377,
+            -136.3925
+          ],
+          "rotationY": 5.7929,
+          "scale": 0.8016
+        },
+        {
+          "position": [
+            289.6455,
+            81.3377,
+            -149.1511
+          ],
+          "rotationY": 0.5734,
+          "scale": 0.9064
+        },
+        {
+          "position": [
+            291.1682,
+            81.3377,
+            -142.3957
+          ],
+          "rotationY": 0.2512,
+          "scale": 0.768
+        },
+        {
+          "position": [
+            203.5655,
+            63.5878,
+            61.5892
+          ],
+          "rotationY": 0.8928,
+          "scale": 0.918
+        },
+        {
+          "position": [
+            194.8801,
+            63.5878,
+            57.1693
+          ],
+          "rotationY": 3.0082,
+          "scale": 0.7322
+        },
+        {
+          "position": [
+            264.3713,
+            62.8016,
+            158.7877
+          ],
+          "rotationY": 4.7564,
+          "scale": 0.6737
+        }
+      ]
+    },
+    {
+      "model": "assets/nebula-bush.usdz",
+      "placements": [
+        {
+          "position": [
+            14.2304,
+            54.0564,
+            122.1482
+          ],
+          "rotationY": 3.5689,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            -66.0829,
+            62.9706,
+            128.1298
+          ],
+          "rotationY": 4.679,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            -65.0656,
+            62.9706,
+            124.8649
+          ],
+          "rotationY": 3.1619,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            -225.2119,
+            78.0411,
+            83.9245
+          ],
+          "rotationY": 0.6418,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            -229.7325,
+            78.0411,
+            81.9241
+          ],
+          "rotationY": 2.8317,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            -243.1788,
+            81.3927,
+            -37.4663
+          ],
+          "rotationY": 4.1404,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            20.9313,
+            70.6912,
+            -64.8682
+          ],
+          "rotationY": 1.5612,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            15.1842,
+            70.6912,
+            -55.3492
+          ],
+          "rotationY": 5.1686,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            34.4159,
+            83.2354,
+            -130.5797
+          ],
+          "rotationY": 3.3023,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            26.807,
+            83.2354,
+            -124.0023
+          ],
+          "rotationY": 0.4643,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            165.813,
+            92.1171,
+            -122.5838
+          ],
+          "rotationY": 1.5631,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            284.9437,
+            81.3377,
+            -155.5131
+          ],
+          "rotationY": 3.6054,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            274.7732,
+            81.3377,
+            -156.0919
+          ],
+          "rotationY": 6.1379,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            197.4966,
+            63.5878,
+            49.6109
+          ],
+          "rotationY": 2.1296,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            198.7368,
+            63.5878,
+            58.3034
+          ],
+          "rotationY": 1.4173,
+          "scale": 0.62
+        },
+        {
+          "position": [
+            264.3529,
+            62.8016,
+            163.0748
+          ],
+          "rotationY": 4.292,
+          "scale": 0.62
+        }
+      ]
+    },
+    {
+      "model": "assets/star-rock.usdz",
+      "placements": [
+        {
+          "position": [
+            15.1485,
+            54.0564,
+            124.8933
+          ],
+          "rotationY": 4.1065,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            -58.3937,
+            62.9706,
+            118.1481
+          ],
+          "rotationY": 1.4016,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            -230.4769,
+            78.0411,
+            91.7898
+          ],
+          "rotationY": 0.4891,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            -238.5369,
+            81.3927,
+            -34.7082
+          ],
+          "rotationY": 4.9081,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            24.6725,
+            70.6912,
+            -51.8213
+          ],
+          "rotationY": 2.8836,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            23.8422,
+            83.2354,
+            -123.5539
+          ],
+          "rotationY": 1.5638,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            158.7122,
+            92.1171,
+            -120.1565
+          ],
+          "rotationY": 3.7627,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            283.0807,
+            81.3377,
+            -147.5595
+          ],
+          "rotationY": 0.0313,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            196.8445,
+            63.5878,
+            62.2018
+          ],
+          "rotationY": 2.4291,
+          "scale": 0.32
+        },
+        {
+          "position": [
+            267.7377,
+            62.8016,
+            161.6166
+          ],
+          "rotationY": 1.3575,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "model": "assets/central-castle.usdz",
+      "placements": [
+        {
+          "position": [
+            84.028,
+            108.68,
+            19.94
+          ],
+          "scale": 84.124454
+        }
+      ],
+      "waterfalls": [
+        {
+          "lip": [
+            -0.5,
+            -0.102,
+            0.654
+          ],
+          "width": 0.079882,
+          "drop": 0.919352,
+          "cyclesPerSecond": 0.92,
+          "phase": 0
+        },
+        {
+          "lip": [
+            0.5,
+            -0.102,
+            0.654
+          ],
+          "width": 0.061932,
+          "drop": 0.75947,
+          "cyclesPerSecond": 1.08,
+          "phase": 0.37
+        }
+      ]
+    },
+    {
+      "model": "assets/floating-island-small.usdz",
+      "placements": [
+        {
+          "position": [
+            12.0927,
+            54.0564,
+            122.5376
+          ],
+          "rotationY": 0.33575
+        },
+        {
+          "position": [
+            -241.2139,
+            81.3927,
+            -34.3072
+          ],
+          "rotationY": 0.62875
+        },
+        {
+          "position": [
+            163.0569,
+            92.1171,
+            -120.7245
+          ],
+          "rotationY": 3.05769
+        },
+        {
+          "position": [
+            263.804,
+            62.8016,
+            161.9974
+          ],
+          "rotationY": -2.17387
+        }
+      ],
+      "waterfalls": [
+        {
+          "lip": [
+            0,
+            0.055,
+            6.0
+          ],
+          "width": 1.728,
+          "drop": 12.09,
+          "cyclesPerSecond": 0.87,
+          "phase": 0.0
+        }
+      ]
+    },
+    {
+      "model": "assets/floating-island-medium.usdz",
+      "placements": [
+        {
+          "position": [
+            -60.5301,
+            62.9706,
+            124.2967
+          ],
+          "rotationY": 0.35566
+        },
+        {
+          "position": [
+            28.8611,
+            83.2354,
+            -127.788
+          ],
+          "rotationY": -2.93538
+        },
+        {
+          "position": [
+            199.5215,
+            63.5878,
+            56.6911
+          ],
+          "rotationY": 2.08014
+        }
+      ],
+      "waterfalls": [
+        {
+          "lip": [
+            0,
+            0.055,
+            9
+          ],
+          "width": 2.88,
+          "drop": 18.6,
+          "cyclesPerSecond": 0.96,
+          "phase": 0.18
+        }
+      ]
+    },
+    {
+      "model": "assets/floating-island-large.usdz",
+      "placements": [
+        {
+          "position": [
+            -230.1837,
+            78.0411,
+            80.8818
+          ],
+          "rotationY": -1.89362
+        },
+        {
+          "position": [
+            19.6606,
+            70.6912,
+            -63.9466
+          ],
+          "rotationY": -1.36604
+        },
+        {
+          "position": [
+            282.4177,
+            81.3377,
+            -147.2601
+          ],
+          "rotationY": -1.18896
+        }
+      ],
+      "waterfalls": [
+        {
+          "lip": [
+            0,
+            0.055,
+            13.5
+          ],
+          "width": 4.32,
+          "drop": 27.9,
+          "cyclesPerSecond": 1.05,
+          "phase": 0.36
+        }
+      ]
+    }
+  ],
+  "panorama": "horizon.jpg"
+}
