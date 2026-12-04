@@ -42,6 +42,7 @@ final class GameModel {
     // Touch controls write here; a hardware keyboard is read each frame.
     @ObservationIgnored var touchSteer: Float = 0
     @ObservationIgnored var touchGas = false
+    @ObservationIgnored var touchPullBack: Float = 0
     @ObservationIgnored var touchBrake = false
     @ObservationIgnored var touchDrift = false
 
@@ -70,6 +71,7 @@ final class GameModel {
             return ControllerSample(steer: steer,
                                     gas: pad.rightTrigger.value > 0.15,
                                     brake: pad.leftTrigger.value > 0.15,
+                                    pullBack: max(0, -pad.leftThumbstick.yAxis.value),
                                     drift: pad.buttonA.isPressed,
                                     item: pad.buttonX.isPressed,
                                     swap: pad.buttonY.isPressed,
@@ -85,7 +87,7 @@ final class GameModel {
         }
         let events = controllerState.update(connected: true, sample: sample(pad))
         if controllerState.usingController && !usingController {
-            touchSteer = 0; touchGas = false; touchBrake = false; touchDrift = false
+            touchSteer = 0; touchGas = false; touchBrake = false; touchDrift = false; touchPullBack = 0
         }
         usingController = controllerState.usingController
         if events.menu && (phase == .countdown || phase == .racing || phase == .paused) {
@@ -195,14 +197,15 @@ final class GameModel {
     private func readControls() -> Controls {
         let pad = controllerState.sample
         var c = usingController
-            ? Controls(steer: pad.steer, gas: pad.gas, brake: pad.brake, drift: pad.drift)
-            : Controls(steer: touchSteer, gas: touchGas, brake: touchBrake, drift: touchDrift)
+            ? Controls(steer: pad.steer, gas: pad.gas, brake: pad.brake, drift: pad.drift, pullBack: pad.pullBack)
+            : Controls(steer: touchSteer, gas: touchGas, brake: touchBrake, drift: touchDrift, pullBack: touchPullBack)
         if let kb = GCKeyboard.coalesced?.keyboardInput {
             func down(_ k: GCKeyCode) -> Bool { kb.button(forKeyCode: k)?.isPressed ?? false }
             if down(.leftArrow) || down(.keyA) { c.steer -= 1 }
             if down(.rightArrow) || down(.keyD) { c.steer += 1 }
             c.gas = c.gas || down(.upArrow) || down(.keyW)
             c.brake = c.brake || down(.downArrow) || down(.keyS)
+            if down(.keyR) { c.pullBack = 1; c.brake = true }
             c.drift = c.drift || down(.spacebar)
         }
         c.steer = clampf(c.steer, -1, 1)
@@ -312,7 +315,7 @@ final class GameModel {
                               frontShoulder: frontShoulder, rearShoulder: rearShoulder)
             if r.isPlayer && phase == .racing && !wasBoosting && r.isBoosting { audio.play(.driftBoost) }
             var v = e.velocity
-            let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
+            let horizontal = r.signedSpeed / sqrt(1 + r.grade * r.grade)
             if hop {
                 // A consistent 23 cm hop on courses with different gravity.
                 let gravity = track.file.gravity ?? 9.81
@@ -322,7 +325,7 @@ final class GameModel {
             v.z = -cos(r.travel) * horizontal
             e.velocity = v
             e.facing.orientation = simd_quatf(angle: -r.heading, axis: [0, 1, 0])
-            r.wheelTravel += r.speed * dt
+            r.wheelTravel += r.signedSpeed * dt
 
             if r.laps >= lapsToWin && r.finishTime == nil {
                 r.finishTime = r.elapsed
@@ -445,6 +448,8 @@ final class GameModel {
         let off = player.distance > track.halfWidth
         if player.falling > 0 { h.status = "OFF THE EDGE · RETURNING" }
         else if player.rescue > 0 { h.status = "BACK ON TRACK" }
+        else if player.maneuver == .reverse { h.status = "REVERSE" }
+        else if player.maneuver == .pivot { h.status = "PIVOT" }
         else if let effect = player.referenceEffect {
             switch effect {
             case .mini: h.status = "MINI-TURBO"; h.statusRGB = driftTiers[0].rgb
