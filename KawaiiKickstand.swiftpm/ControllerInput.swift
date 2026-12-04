@@ -5,13 +5,14 @@ struct ControllerSample {
     var steer: Float = 0
     var gas = false
     var brake = false
+    var pullBack: Float = 0
     var drift = false
     var item = false
     var swap = false
     var menu = false
 
     var isActive: Bool {
-        abs(steer) > 0.15 || gas || brake || drift || item || swap || menu
+        abs(steer) > 0.15 || pullBack > 0.55 || gas || brake || drift || item || swap || menu
     }
 }
 
