@@ -295,10 +295,22 @@ final class GameModel {
             r.previousPhysicsPosition = pos
 
             let wasBoosting = r.boost > 0
-            r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade))
+            var grounded = false
+            if r.usesReferenceDrive && (c.drift || r.driftHeld) {
+                let origin = pos + SIMD3<Float>(0, RiderEntity.radius, 0)
+                let hit = world.root.scene?.raycast(origin: origin, direction: [0, -1, 0],
+                    length: RiderEntity.radius + 0.05, query: .nearest, mask: Groups.course, relativeTo: world.root).first
+                grounded = (hit?.normal.y ?? 0) > 0.6
+            }
+            let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded)
             if r.isPlayer && phase == .racing && !wasBoosting && r.boost > 0 { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
+            if hop {
+                // A consistent 23 cm hop on courses with different gravity.
+                let gravity = track.file.gravity ?? 9.81
+                v.y += sqrt(2 * gravity * 0.23)
+            }
             v.x = sin(r.travel) * horizontal
             v.z = -cos(r.travel) * horizontal
             e.velocity = v
@@ -424,12 +436,13 @@ final class GameModel {
             h.countdown = "GO!"
             h.launchHint = grid.launch == "boost" ? "ROCKET START" : grid.launch == "stall" ? "BURNOUT · TOO EARLY" : "NORMAL START"
         }
-        let tier = driftTier(player.driftCharge, player.driftSeconds)
+        let tier = player.usesReferenceDrive ? (player.referenceDrift.stage >= 2 ? 1 : 0) : driftTier(player.driftCharge, player.driftSeconds)
         let off = player.distance > track.halfWidth
         if player.falling > 0 { h.status = "OFF THE EDGE · RETURNING" }
         else if player.rescue > 0 { h.status = "BACK ON TRACK" }
         else if player.boost > 0 { h.status = off ? "RUNOFF · DRIFT BOOST" : (player.boostTier > 0 ? driftTiers[player.boostTier - 1].name : "BOOST"); h.statusRGB = player.boostTier > 0 ? driftTiers[player.boostTier - 1].rgb : nil }
         else if tier > 0 && player.drifting { h.status = "\(driftTiers[tier - 1].name) READY · RELEASE DRIFT"; h.statusRGB = driftTiers[tier - 1].rgb }
+        else if player.drifting && player.usesReferenceDrive { h.status = "COUNTERSTEER · \(player.referenceDrift.stage)/2" }
         else if player.drifting { h.status = "DRIFTING · CHARGING BOOST" }
         else if off { h.status = "RUNOFF · GRIP REDUCED" }
         else if !player.valid { h.status = "LAP INVALID · REJOIN TRACK" }
