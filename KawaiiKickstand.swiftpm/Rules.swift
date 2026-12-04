@@ -1,0 +1,188 @@
+import Foundation
+import simd
+
+// Driving rules ported from the browser game (race.js / race-session.js). RealityKit physics
+// owns gravity, ground contact and collisions; these rules set each rider's speed and heading.
+
+struct Tuning {
+    var top: Float = 36, accel: Float = 11, brake: Float = 22, turn: Float = 1.95
+    var lean: Float = 0.41, gravel: Float = 11, driftAngle: Float = 0.31, boostAccel: Float = 14, charge: Float = 1
+}
+
+struct DriftTier { let name: String; let rgb: SIMD3<Double>; let charge: Float; let duration: Float; let force: Float }
+let driftTiers = [
+    DriftTier(name: "MINI-TURBO", rgb: [0.40, 0.84, 1.00], charge: 256, duration: 0.75, force: 1),
+    DriftTier(name: "SUPER MINI-TURBO", rgb: [1.00, 0.68, 0.35], charge: 542, duration: 1.25, force: 1.12),
+    DriftTier(name: "ULTRA MINI-TURBO", rgb: [1.00, 0.47, 0.83], charge: 828, duration: 1.70, force: 1.23),
+]
+let driftMinSpeed: Float = 10, minDriftSeconds: Float = 1
+func driftTier(_ charge: Float, _ seconds: Float) -> Int {
+    guard seconds + 1e-6 >= minDriftSeconds else { return 0 }
+    return (driftTiers.lastIndex { charge >= $0.charge } ?? -1) + 1
+}
+
+let lapsToWin = 3
+let countdownSeconds: Float = 3
+let maxLaunchBoost: Float = 1.40, rocketIdeal: Float = 1.73, rocketEarly: Float = 1.97, rocketLate: Float = 1.12
+
+struct Controls { var steer: Float = 0; var gas = false; var brake = false; var drift = false }
+
+final class Rider {
+    let id: String
+    let isPlayer: Bool
+    var garage: GarageKey
+    var paint: Int
+    var lane: Float = 0
+    var homeLane: Float = 0
+    var tuning = Tuning()
+
+    var speed: Float = 0, steer: Float = 0, slip: Float = 0, heading: Float = 0
+    var drifting = false, driftHeld = false, driftCharge: Float = 0, driftSeconds: Float = 0
+    var boost: Float = 0, boostTier = 0, turbo: Float = 0, grip: Float = 0
+    var grade: Float = 0, s: Float = 0, safeS: Float = 0, distance: Float = 0
+    var laps = 0, nextGate = 1, valid = true, lapTime: Float = 0, best: Float? = nil, elapsed: Float = 0
+    var falling: Float = 0, rescue: Float = 0, stall: Float = 0
+    var finishTime: Float? = nil
+    var wheelTravel: Float = 0
+    var acceleration: Float = 0
+    var items: [RaceItem] = []
+    var itemDelay: Float = 0, stun: Float = 0, crash: Float = 0
+
+    init(id: String, isPlayer: Bool, garage: GarageKey, paint: Int) {
+        self.id = id; self.isPlayer = isPlayer; self.garage = garage; self.paint = paint
+    }
+    var travel: Float { heading + slip }
+
+    /// Race progress in metres, bounded by checkpoint gates so a shortcut cannot jump the standings.
+    func progress(_ track: Track) -> Float {
+        let fraction = wrap(s - track.start, track.length) / track.length
+        let gate = Float(nextGate)
+        let p: Float
+        if fraction > 0.84 && nextGate == 1 { p = 0 }
+        else if fraction < 0.16 && nextGate == 4 { p = 1 }
+        else { p = clampf(fraction, (gate - 1) * 0.25, gate * 0.25 + 0.08) }
+        return (Float(laps) + p) * track.length
+    }
+
+    /// Speed, drift and heading for one step (browser `step`, minus the position integration).
+    func drive(_ input: Controls, dt: Float, off: Bool) {
+        let t = tuning
+        steer += (input.steer - steer) * (1 - exp(-9 * dt))
+        let held = input.drift, eligible = !input.brake && !off && speed >= driftMinSpeed
+        let released = driftHeld && !held
+        if input.brake { boost = 0; turbo = 0 }
+        if boost <= 0 { boostTier = 0 }
+        let charged = driftTier(driftCharge, driftSeconds)
+        if released && !input.brake && (eligible || off) && charged > 0 && boost <= 0 && turbo <= 0 {
+            boost = driftTiers[charged - 1].duration; boostTier = charged
+        }
+        driftHeld = held
+        drifting = held && eligible && abs(input.steer) > 0.18 && boost <= 0 && turbo <= 0
+        let targetSlip = drifting ? -steer * t.driftAngle : 0
+        let gripping = !off && grip > 0
+        slip += (targetSlip - slip) * (1 - exp(-(drifting ? 5 : gripping ? 13 : 8) * dt))
+        if !drifting && abs(slip) < 0.001 { slip = 0 }
+        if drifting {
+            driftSeconds += dt
+            driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
+        } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
+        let turboOn = turbo > 0, boosting = boost > 0 || turboOn
+        let maxSpeed = off ? t.gravel : t.top
+        let accel: Float = input.brake ? -t.brake : input.gas ? t.accel * (1 - 0.58 * clampf(speed / maxSpeed, 0, 1)) : -2.8
+        let drag: Float = drifting ? 3.1 * abs(steer) : 0
+        let hill = -grade * (input.brake ? 3 : 8.5)
+        let regain: Float = (!off && !boosting && speed > maxSpeed) ? 8 : 0
+        let targetMax = maxSpeed + (boosting ? (off ? 4 : 8) : 0)
+        let tierForce = boostTier > 0 ? driftTiers[boostTier - 1].force : 1
+        let boostForce = (turboOn ? 10.5 : boost > 0 ? t.boostAccel * tierForce : 0) * (off ? 0.58 : 1)
+        let before = speed
+        if off && speed > targetMax {
+            let slow = 3 + (speed - targetMax) * 2.1
+            speed = input.brake ? max(0, speed - (slow + t.brake) * dt) : max(targetMax, speed - slow * dt)
+        } else {
+            speed = clampf(speed + (accel - drag - regain + boostForce + hill) * dt, 0, max(targetMax, speed))
+        }
+        acceleration = (speed - before) / max(dt, 1e-4)
+        boost = max(0, boost - dt); turbo = max(0, turbo - dt); grip = max(0, grip - dt)
+        let yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1.24 : 1)
+        heading = wrap(heading + steer * t.turn * yawGain * (speed / (speed + 5)) / (1 + speed * 0.061) * dt, 2 * .pi)
+    }
+
+    /// Track the rider's place on the course from its physics position: laps, gates, safe point.
+    func observe(_ loc: Track.Location, track: Track) {
+        let previous = wrap(s - track.start, track.length) / track.length
+        distance = loc.distance
+        s = loc.s
+        let direction = cos(travel - loc.heading)
+        if loc.distance < track.halfWidth * 0.65 && direction > 0.3 { safeS = loc.s }
+        grade = track.slope(loc.s) * direction
+        if distance > track.halfWidth + 1.5 { valid = false }
+        let progress = wrap(loc.s - track.start, track.length) / track.length
+        let forward = direction > 0, onRoad = distance <= track.halfWidth
+        if forward && onRoad && nextGate <= 3 && progress >= Float(nextGate) / 4 && progress < Float(nextGate) / 4 + 0.08 { nextGate += 1 }
+        if forward && nextGate == 4 && previous > 0.95 && progress < 0.05 && onRoad {
+            laps += 1
+            if valid { best = best.map { min($0, lapTime) } ?? lapTime }
+            lapTime = 0; nextGate = 1; valid = true
+        }
+    }
+
+    func resetDrive() {
+        speed = 0; steer = 0; slip = 0; drifting = false; driftHeld = false
+        driftCharge = 0; driftSeconds = 0; boost = 0; boostTier = 0; turbo = 0
+    }
+}
+
+/// The rival's driving: looks ahead to brake before corners, drifts through suitable bends and
+/// accelerates out, through the same `drive` rules as the player.
+func aiControls(_ ai: Rider, position: SIMD3<Float>, track: Track, others: [Rider]) -> Controls {
+    var c = Controls()
+    let s = ai.s
+    var lane = ai.homeLane + track.halfWidth * 0.055 * sin(s * 0.037 + ai.homeLane)
+    for other in others where other !== ai {
+        let gap = wrap(other.s - s, track.length)
+        if gap > 0.5 && gap < 7 && abs(other.lane - ai.lane) < 1.25 { lane = other.lane + (ai.homeLane < 0 ? -2.2 : 2.2) }
+    }
+    lane = clampf(lane, -track.halfWidth + 1.2, track.halfWidth - 1.2)
+    ai.lane += clampf(lane - ai.lane, -0.1, 0.1)
+    let target = track.point(s + 6 + ai.speed * 0.34, ai.lane).position
+    let desired = atan2(target.x - position.x, -(target.z - position.z))
+    c.steer = clampf(angleDelta(ai.travel, desired) * 2.6, -1, 1)
+
+    let brakeRate = ai.tuning.brake * 0.4
+    func cornerSpeed(_ k: Float) -> Float { sqrt(8.2 / max(0.008, abs(k))) }
+    var limit = min(ai.tuning.top, cornerSpeed(track.curvature(s)))
+    for look: Float in [8, 16, 28, 40, 54] {
+        limit = min(limit, sqrt(pow(cornerSpeed(track.curvature(s + look)), 2) + 2 * brakeRate * 0.72 * look))
+    }
+    c.gas = ai.speed < limit
+    c.brake = ai.speed > limit + 2.5
+    let bend = track.curvature(s), next = track.curvature(s + 9)
+    let turnSign: Float = bend >= 0 ? 1 : -1
+    let wants = ai.speed >= driftMinSpeed && abs(bend) >= (ai.drifting ? 0.010 : 0.016) && next * turnSign > 0.006 && !c.brake
+    c.drift = wants
+    return c
+}
+
+/// Countdown and Rocket Start: hold gas close to "2" for a launch boost; too early stalls.
+struct StartGrid {
+    var countdown: Float = countdownSeconds
+    var pressAt: Float? = nil
+    var launch: String? = nil
+    var notice: Float = 0
+
+    mutating func tick(gas: Bool, dt: Float) -> Float? {
+        if gas && pressAt == nil { pressAt = countdown }
+        if !gas { pressAt = nil }
+        countdown = max(0, countdown - dt)
+        guard countdown <= 1e-6 else { return nil }
+        countdown = 0
+        guard let start = pressAt else { launch = "normal"; notice = 1.05; return 0 }
+        if start > rocketEarly { launch = "stall"; notice = 1.05; return -0.85 }
+        if start < rocketLate { launch = "normal"; notice = 1.05; return 0 }
+        let span = start >= rocketIdeal ? rocketEarly - rocketIdeal : rocketIdeal - rocketLate
+        let duration = maxLaunchBoost * (1 - 0.80 * abs(start - rocketIdeal) / span)
+        launch = "boost"; notice = max(1.05, duration)
+        return duration
+    }
+}
