@@ -339,7 +339,8 @@ final class GameModel {
             let wasBoosting = r.isBoosting
             var grounded = false
             var frontShoulder: Float = 0, rearShoulder: Float = 0
-            if r.isPlayer {
+            let inMud = track.isMud(at: loc)
+            if r.isPlayer || inMud {
                 let origin = pos + SIMD3<Float>(0, RiderEntity.radius, 0)
                 let hit = world.root.scene?.raycast(origin: origin, direction: [0, -1, 0],
                     length: RiderEntity.radius + 0.05, query: .nearest, mask: Groups.course, relativeTo: world.root).first
@@ -354,7 +355,7 @@ final class GameModel {
                 }
             }
             let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded,
-                              frontShoulder: frontShoulder, rearShoulder: rearShoulder, manualGas: input.gas)
+                              frontShoulder: frontShoulder, rearShoulder: rearShoulder, inMud: inMud, manualGas: input.gas)
             if r.isPlayer && phase == .racing && !wasBoosting && r.isBoosting { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.signedSpeed / sqrt(1 + r.grade * r.grade)
