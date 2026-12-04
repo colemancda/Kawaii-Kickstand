@@ -12,6 +12,7 @@ import Metal
     @MainActor static func main() async throws {
         verifyDriveBands()
         verifyDriftSequence()
+        verifyBoostsAndGrid()
         let coast = try await measureStop(braking: false)
         let brake = try await measureStop(braking: true)
         precondition(abs(coast.distance - 70.31) < 0.5 && abs(coast.ticks - 320) <= 1)
@@ -28,6 +29,77 @@ import Metal
             }
         }
         print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyBoostsAndGrid() {
+        func launch(_ gas: (Int) -> Bool) -> Float {
+            var grid = StartGrid()
+            for tick in 1...180 {
+                if let result = grid.tickReference(gas: gas(tick)) {
+                    precondition(tick == 180)
+                    return result
+                }
+            }
+            preconditionFailure("Countdown did not finish")
+        }
+        precondition(launch { $0 >= 172 } == 0)
+        precondition(launch { $0 >= 173 } > 0 && launch { $0 == 180 } > 0)
+        precondition(launch { $0 == 173 } == 0 && launch { _ in true } < 0)
+        precondition(launch { $0 < 90 || $0 >= 176 } > 0)
+
+        func trace(_ boost: ReferenceDrive.Boost) -> [Float] {
+            var drive = ReferenceDrive()
+            drive.activate(boost)
+            var speed: Float = 0
+            var speeds: [Float] = []
+            for tick in 1...150 {
+                speed = drive.step(gas: false, brake: false, grade: 0, groundSpeed: speed, top: 36)
+                speeds.append(speed)
+                if boost == .mini {
+                    if tick == 1 { precondition(drive.boostPower == 116) }
+                    if tick == 30 { precondition(drive.effect == .mini) }
+                    if tick == 31 { precondition(drive.effect == nil && drive.boostPower > 570) }
+                } else {
+                    if tick == 1 { precondition(drive.throttleSpeed == 320 && drive.boostPower == 200) }
+                    if tick == 80 { precondition(abs(drive.boostPower - 360) < 0.01) }
+                    if tick == 150 { precondition(drive.effect == nil && drive.boostPower == 0) }
+                }
+            }
+            drive.cancelBoost()
+            precondition(drive.effect == nil && drive.boostPower == 0)
+            return speeds
+        }
+        let turbo = trace(.turbo)
+        precondition(turbo == trace(.rocket))
+        let mini = trace(.mini)
+        precondition(mini[31] > mini[0] && mini[149] < mini[31])
+        precondition(turbo.max()! > 36)
+
+        let rider = Rider(id: "boost-test", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
+        rider.tuning.top *= rider.garage.spec.top
+        func step(brake: Bool = false) {
+            rider.drive(Controls(gas: !brake, brake: brake), dt: 1.0 / 60, off: false, groundSpeed: rider.speed)
+        }
+        for _ in 0..<420 { step() }
+        let cruising = rider.speed
+        rider.useTurbo()
+        var peak = cruising
+        var extraDistance: Float = 0
+        for _ in 0..<180 {
+            step()
+            peak = max(peak, rider.speed)
+            extraDistance += (rider.speed - cruising) / 60
+        }
+        precondition(!rider.isBoosting && peak > cruising && extraDistance > 0)
+        print("Reference turbo from cruise: peak", peak * 3.6, "km/h, extra distance", extraDistance, "m over 3 seconds")
+        rider.rocketStart(duration: 80.0 / 60)
+        step(brake: true)
+        precondition(!rider.isBoosting)
+        rider.boost = 0.24
+        for _ in 0..<14 { step() }
+        precondition(rider.isBoosting && rider.referenceEffect == nil)
+        step()
+        precondition(!rider.isBoosting)
     }
 
     static func verifyDriftSequence() {
@@ -154,7 +226,7 @@ import Metal
                 guard tick < 540 else { return }
                 precondition(abs(event.deltaTime - 1/60.0) < 0.000001)
                 tick += 1
-                game.touchGas = tick >= 78 && tick < 490
+                game.touchGas = tick >= 181 && tick < 490
                 let holding = (280..<344).contains(tick)
                 let counter = (300..<319).contains(tick) || (323..<333).contains(tick)
                 game.touchSteer = holding ? (counter ? 0.55 : -0.45) : 0
