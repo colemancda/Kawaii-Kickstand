@@ -95,10 +95,12 @@ final class Rider {
 
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
     @discardableResult
-    func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true) -> Bool {
+    func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float, grounded: Bool = true,
+               frontShoulder: Float = 0, rearShoulder: Float = 0) -> Bool {
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
-        let held = input.drift, eligible = !input.brake && !off && speed >= driftMinSpeed
+        let shoulder: Float = usesReferenceDrive ? (0.35 * frontShoulder + 0.65 * rearShoulder) : (off ? 1 : 0)
+        let held = input.drift, eligible = !input.brake && shoulder < 0.5 && speed >= driftMinSpeed
         if input.brake { cancelBoosts() }
         if boost <= 0 { boostTier = 0 }
         let charged = driftTier(driftCharge, driftSeconds)
@@ -123,7 +125,7 @@ final class Rider {
         }
         driftHeld = held
         let targetSlip = drifting ? -turn * t.driftAngle : 0
-        let gripping = !off && grip > 0
+        let gripping = grip > 0 && shoulder < 1
         slip += (targetSlip - slip) * (1 - exp(-(drifting ? 5 : gripping ? 13 : 8) * dt))
         if !drifting && abs(slip) < 0.001 { slip = 0 }
         if drifting && !usesReferenceDrive {
@@ -131,24 +133,24 @@ final class Rider {
             driftCharge = min(driftTiers[2].charge, driftCharge + dt * (abs(input.steer) >= 0.65 ? 300 : 120) * t.charge)
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
         let turboOn = turbo > 0, boosting = isBoosting || referenceDrive.boostPower > 0
-        let maxSpeed = off ? t.gravel : t.top
+        let maxSpeed = t.top + (t.gravel - t.top) * shoulder
         let accel: Float
         if usesReferenceDrive {
             // Ground contact can change motion independently of the throttle setting.
             let next = referenceDrive.step(gas: input.gas, brake: input.brake, grade: grade,
-                                           groundSpeed: min(speed, groundSpeed), top: maxSpeed)
+                                           groundSpeed: min(speed, groundSpeed), top: maxSpeed, turn: grounded ? turn : 0, drifting: drifting)
             accel = (next - speed) / dt
         } else {
             accel = input.brake ? -t.brake : input.gas ? t.accel * (1 - 0.58 * clampf(speed / maxSpeed, 0, 1)) : -2.8
         }
         let drag: Float = drifting ? 3.1 * abs(steer) : 0
         let hill: Float = usesReferenceDrive ? 0 : -grade * (input.brake ? 3 : 8.5)
-        let regain: Float = (!off && !boosting && speed > maxSpeed) ? 8 : 0
-        let targetMax = maxSpeed + (boosting ? (off ? 4 : 8) : 0)
+        let regain: Float = (!boosting && speed > maxSpeed) ? 8 * (1 - shoulder) : 0
+        let targetMax = maxSpeed + (boosting ? (8 - 4 * shoulder) : 0)
         let tierForce = boostTier > 0 ? driftTiers[boostTier - 1].force : 1
-        let boostForce = (turboOn ? 10.5 : boost > 0 ? t.boostAccel * tierForce : 0) * (off ? 0.58 : 1)
+        let boostForce = (turboOn ? 10.5 : boost > 0 ? t.boostAccel * tierForce : 0) * (1 - 0.42 * shoulder)
         let before = speed
-        if off && speed > targetMax {
+        if !usesReferenceDrive && off && speed > targetMax {
             let slow = 3 + (speed - targetMax) * 2.1
             speed = input.brake ? max(0, speed - (slow + t.brake) * dt) : max(targetMax, speed - slow * dt)
         } else {
@@ -156,7 +158,11 @@ final class Rider {
         }
         acceleration = (speed - before) / max(dt, 1e-4)
         boost = max(0, boost - dt); turbo = max(0, turbo - dt); grip = max(0, grip - dt)
-        let yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1.24 : 1)
+        var yawGain = (1 + 0.26 * min(1, abs(slip) / 0.31)) * (gripping && !drifting ? 1 + 0.24 * (1 - shoulder) : 1)
+        if usesReferenceDrive {
+            let steeringGain: Float = input.brake ? 1.38 : abs(turn) >= 45.0 / 53.0 ? 1.40 : 1.25
+            yawGain *= steeringGain * (1 - 0.30 * frontShoulder) * (grounded ? 1 : 0.5)
+        }
         heading = wrap(heading + turn * t.turn * yawGain * (speed / (speed + 5)) / (1 + speed * 0.061) * dt, 2 * .pi)
         return hop
     }
