@@ -232,8 +232,7 @@ final class RaceWorld {
             world.root.addChild(sun)
         }
 
-        // Riders: player first, then three rivals on a staggered grid.
-        let grid: [(lane: Float, behind: Float)] = [(0, 0), (2.6, 1.55), (-2.6, 3.15), (2.6, 4.75)]
+        let grid = RaceGrid.slots
         var loaded: [String: Entity] = [:]
         for (i, (key, paint)) in garages.enumerated() {
             let template: Entity
