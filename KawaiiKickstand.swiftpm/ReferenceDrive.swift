@@ -53,14 +53,14 @@ struct ReferenceDrive {
         throttleSpeed = min(throttleSpeed, Self.limit * sqrt(max(0, speed) / top))
     }
 
-    mutating func step(gas: Bool, brake: Bool, grade: Float, groundSpeed: Float, top: Float, turn: Float = 0, drifting: Bool = false) -> Float {
+    mutating func step(gas: Bool, brake: Bool, grade: Float, groundSpeed: Float, top: Float, accelerationScale: Float = 1, turn: Float = 0, drifting: Bool = false) -> Float {
         if gas {
             let slopeAdjustment = -0.05 * atan(grade) * 180 / Float.pi
             // An increment can cross into the next band during this same update.
             for (index, increment) in Self.increments.enumerated() {
                 let lower = Float(index) * 32
                 if throttleSpeed >= lower && throttleSpeed < lower + 32 {
-                    throttleSpeed += increment + slopeAdjustment
+                    throttleSpeed += increment * accelerationScale + slopeAdjustment
                 }
             }
         } else {
