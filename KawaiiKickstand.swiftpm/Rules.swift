@@ -52,6 +52,14 @@ final class Rider {
     init(id: String, isPlayer: Bool, garage: GarageKey, paint: Int) {
         self.id = id; self.isPlayer = isPlayer; self.garage = garage; self.paint = paint
     }
+    private var referenceDrive = ReferenceDrive()
+    private var usesReferenceDrive: Bool { isPlayer && garage.ride == "bike" }
+
+    func slowAfterImpact(to limit: Float) {
+        speed = min(speed, limit)
+        referenceDrive.limitAfterImpact(to: speed, top: tuning.top)
+    }
+
     var travel: Float { heading + slip }
 
     /// Race progress in metres, bounded by checkpoint gates so a shortcut cannot jump the standings.
@@ -66,7 +74,7 @@ final class Rider {
     }
 
     /// Speed, drift and heading for one step (browser `step`, minus the position integration).
-    func drive(_ input: Controls, dt: Float, off: Bool) {
+    func drive(_ input: Controls, dt: Float, off: Bool, groundSpeed: Float) {
         let t = tuning
         steer += (input.steer - steer) * (1 - exp(-9 * dt))
         let held = input.drift, eligible = !input.brake && !off && speed >= driftMinSpeed
@@ -89,9 +97,17 @@ final class Rider {
         } else if !held || input.brake || !(off && charged > 0) { driftCharge = 0; driftSeconds = 0 }
         let turboOn = turbo > 0, boosting = boost > 0 || turboOn
         let maxSpeed = off ? t.gravel : t.top
-        let accel: Float = input.brake ? -t.brake : input.gas ? t.accel * (1 - 0.58 * clampf(speed / maxSpeed, 0, 1)) : -2.8
+        let accel: Float
+        if usesReferenceDrive {
+            // Ground contact can change motion independently of the throttle setting.
+            let next = referenceDrive.step(gas: input.gas, brake: input.brake, grade: grade,
+                                           groundSpeed: min(speed, groundSpeed), top: maxSpeed)
+            accel = (next - speed) / dt
+        } else {
+            accel = input.brake ? -t.brake : input.gas ? t.accel * (1 - 0.58 * clampf(speed / maxSpeed, 0, 1)) : -2.8
+        }
         let drag: Float = drifting ? 3.1 * abs(steer) : 0
-        let hill = -grade * (input.brake ? 3 : 8.5)
+        let hill: Float = usesReferenceDrive ? 0 : -grade * (input.brake ? 3 : 8.5)
         let regain: Float = (!off && !boosting && speed > maxSpeed) ? 8 : 0
         let targetMax = maxSpeed + (boosting ? (off ? 4 : 8) : 0)
         let tierForce = boostTier > 0 ? driftTiers[boostTier - 1].force : 1
@@ -129,6 +145,7 @@ final class Rider {
     }
 
     func resetDrive() {
+        referenceDrive = ReferenceDrive()
         previousPhysicsPosition = nil
         speed = 0; steer = 0; slip = 0; drifting = false; driftHeld = false
         driftCharge = 0; driftSeconds = 0; boost = 0; boostTier = 0; turbo = 0
