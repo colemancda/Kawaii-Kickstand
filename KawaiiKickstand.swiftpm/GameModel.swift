@@ -150,10 +150,6 @@ final class GameModel {
         let track = world.track
         let lanes: [Float] = [0, 2.6, -2.6, 2.6], behind: [Float] = [0, 1.55, 3.15, 4.75]
         for (i, r) in field.enumerated() {
-            let spec = r.garage.spec
-            r.tuning.accel *= spec.accel; r.tuning.charge = spec.charge
-            r.tuning.top *= spec.top
-            if !r.isPlayer { r.tuning.top = 26.5 * spec.top; r.tuning.accel = 8.4 * spec.accel }
             r.lane = lanes[i]; r.homeLane = lanes[i]
             let p = track.point(track.start - behind[i], lanes[i])
             r.heading = p.heading; r.s = wrap(track.start - behind[i], track.length); r.safeS = r.s
@@ -220,7 +216,7 @@ final class GameModel {
         let input = readControls()
 
         if phase == .countdown {
-            let launch = riders[0].usesReferenceDrive ? grid.tickReference(gas: input.gas) : grid.tick(gas: input.gas, dt: dt)
+            let launch = grid.tickReference(gas: input.gas)
             if let launch {
                 if launch > 0 { riders[0].rocketStart(duration: launch) }
                 if launch < 0 { riders[0].stall = -launch }
@@ -298,7 +294,7 @@ final class GameModel {
             let wasBoosting = r.isBoosting
             var grounded = false
             var frontShoulder: Float = 0, rearShoulder: Float = 0
-            if r.usesReferenceDrive {
+            if r.isPlayer {
                 let origin = pos + SIMD3<Float>(0, RiderEntity.radius, 0)
                 let hit = world.root.scene?.raycast(origin: origin, direction: [0, -1, 0],
                     length: RiderEntity.radius + 0.05, query: .nearest, mask: Groups.course, relativeTo: world.root).first
@@ -440,18 +436,12 @@ final class GameModel {
         h.lap = min(lapsToWin, player.laps + 1)
         if phase == .countdown {
             h.countdown = "\(Int(ceil(grid.countdown - 1e-6)))"
-            if player.usesReferenceDrive {
-                h.launchHint = grid.rocketWindowOpen ? "PRESS GAS NOW" : "TIME GAS JUST BEFORE GO"
-            } else {
-                let early = (grid.pressAt ?? 0) > rocketEarly
-                let ready = grid.countdown <= rocketEarly && grid.countdown >= rocketLate
-                h.launchHint = early ? "TOO EARLY · RELEASE GAS" : ready ? "PRESS AND HOLD GAS" : grid.countdown > rocketEarly ? "WAIT FOR 2" : "RACE START"
-            }
+            h.launchHint = grid.rocketWindowOpen ? "PRESS GAS NOW" : "TIME GAS JUST BEFORE GO"
         } else if grid.notice > 0 {
             h.countdown = "GO!"
             h.launchHint = grid.launch == "boost" ? "ROCKET START" : grid.launch == "stall" ? "BURNOUT · TOO EARLY" : "NORMAL START"
         }
-        let tier = player.usesReferenceDrive ? (player.referenceDrift.stage >= 2 ? 1 : 0) : driftTier(player.driftCharge, player.driftSeconds)
+        let tier = player.referenceDrift.stage >= 2 ? 1 : 0
         let off = player.distance > track.halfWidth
         if player.falling > 0 { h.status = "OFF THE EDGE · RETURNING" }
         else if player.rescue > 0 { h.status = "BACK ON TRACK" }
@@ -464,8 +454,7 @@ final class GameModel {
         }
         else if player.boost > 0 { h.status = off ? "RUNOFF · DRIFT BOOST" : (player.boostTier > 0 ? driftTiers[player.boostTier - 1].name : "BOOST"); h.statusRGB = player.boostTier > 0 ? driftTiers[player.boostTier - 1].rgb : nil }
         else if tier > 0 && player.drifting { h.status = "\(driftTiers[tier - 1].name) READY · RELEASE DRIFT"; h.statusRGB = driftTiers[tier - 1].rgb }
-        else if player.drifting && player.usesReferenceDrive { h.status = "COUNTERSTEER · \(player.referenceDrift.stage)/2" }
-        else if player.drifting { h.status = "DRIFTING · CHARGING BOOST" }
+        else if player.drifting { h.status = "COUNTERSTEER · \(player.referenceDrift.stage)/2" }
         else if off { h.status = "RUNOFF · GRIP REDUCED" }
         else if !player.valid { h.status = "LAP INVALID · REJOIN TRACK" }
         if let itemWorld, itemWorld.noteTime > 0, h.status.isEmpty { h.status = itemWorld.note }
