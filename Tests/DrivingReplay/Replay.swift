@@ -10,6 +10,12 @@ import Metal
     }
 
     @MainActor static func main() async throws {
+        verifyDriveBands()
+        let coast = try await measureStop(braking: false)
+        let brake = try await measureStop(braking: true)
+        precondition(abs(coast.distance - 70.31) < 0.5 && abs(coast.ticks - 320) <= 1)
+        precondition(abs(brake.distance - 32.29) < 0.5 && abs(brake.ticks - 111) <= 1)
+        print("Flat straight, metres / solver ticks: coast", coast, "brake", brake)
         let reference = try await run(rate: 60)
         precondition(reference.contains { $0.phase == .racing && simd_length($0.velocity) > 10 })
         for rate: Double in [30, 120] {
@@ -21,6 +27,81 @@ import Metal
             }
         }
         print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyDriveBands() {
+        var drive = ReferenceDrive()
+        var speed: Float = 0
+        var ticks = [Int]()
+        let thresholds: [Float] = [160, 288, 320]
+        for tick in 1...314 {
+            speed = drive.step(gas: true, brake: false, grade: 0, groundSpeed: speed, top: 36)
+            if ticks.count < thresholds.count && drive.throttleSpeed >= thresholds[ticks.count] { ticks.append(tick) }
+        }
+        precondition(ticks == [87, 234, 314])
+        drive.limitAfterImpact(to: 0, top: 36)
+        precondition(drive.throttleSpeed == 0)
+    }
+
+    /// Use the normal rider drive rules and a dynamic body on a level, uninterrupted road.
+    @MainActor static func measureStop(braking: Bool) async throws -> (distance: Float, ticks: Int) {
+        let root = Entity()
+        root.components.set(PhysicsSimulationComponent())
+        let floor = Entity()
+        let slab = ShapeResource.generateBox(size: [20, 1, 1600])
+        let surface = PhysicsMaterialResource.generate(staticFriction: 0, dynamicFriction: 0, restitution: 0)
+        floor.components.set(CollisionComponent(shapes: [slab]))
+        floor.components.set(PhysicsBodyComponent(shapes: [slab], mass: 0, material: surface, mode: .static))
+        floor.position.y = -0.5
+        root.addChild(floor)
+        let key = GarageKey(rider: .girl, ride: "bike")
+        let rider = Rider(id: "reference", isPlayer: true, garage: key, paint: 0)
+        rider.tuning.top *= key.spec.top
+        let bike = RiderEntity(model: Entity(), spec: key.spec, paint: 0)
+        bike.place(at: [0, 0.02, 0], heading: 0)
+        root.addChild(bike.body)
+        let camera = PerspectiveCamera()
+        root.addChild(camera)
+        let renderer = try RealityRenderer()
+        renderer.entities.append(root)
+        renderer.activeCamera = camera
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: 8, height: 8, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        let texture = MTLCreateSystemDefaultDevice()!.makeTexture(descriptor: desc)!
+        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+        var tick = 0
+        var releaseZ: Float = 0
+        var result: (Float, Int)?
+        let subscription = renderer.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: root) { event in
+            MainActor.assumeIsolated {
+                let speed = abs(bike.velocity.z)
+                if tick == 314 && !braking {
+                    print("Distance at the throttle cap:", -bike.body.position.z, "m")
+                }
+                if tick == 420 {
+                    precondition(abs(speed - rider.tuning.top) < 0.1, "Failed to reach reference road speed")
+                    releaseZ = bike.body.position.z
+                }
+                if tick > 420 && speed < 0.01 {
+                    result = (releaseZ - bike.body.position.z, tick - 420)
+                    return
+                }
+                let gas = tick < 420
+                rider.drive(Controls(gas: gas, brake: !gas && braking), dt: Float(event.deltaTime),
+                            off: false, groundSpeed: speed)
+                bike.velocity.z = -rider.speed
+                tick += 1
+            }
+        }
+        defer { subscription.cancel() }
+        for _ in 0..<850 {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                do { try renderer.updateAndRender(deltaTime: 1.0 / 60, cameraOutput: output) { _ in continuation.resume() } }
+                catch { continuation.resume(throwing: error) }
+            }
+            if let result { return result }
+        }
+        preconditionFailure("Failed to stop on the straight")
     }
 
     @MainActor static func run(rate: Double) async throws -> [Sample] {
