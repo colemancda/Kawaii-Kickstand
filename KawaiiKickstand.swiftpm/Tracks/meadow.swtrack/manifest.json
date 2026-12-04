@@ -1091,6 +1091,18 @@
           ]
         }
       ]
+    },
+    {
+      "model": "assets/meadow-ramps.usdz",
+      "placements": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg",
