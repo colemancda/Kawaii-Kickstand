@@ -136,6 +136,11 @@ final class RaceWorld {
     static func build(courseID: String, garages: [(GarageKey, Int)]) async throws -> RaceWorld {
         let track = try loadTrack(courseID)
         let world = RaceWorld(track: track)
+        var physics = PhysicsSimulationComponent()
+        if let gravity = track.file.gravity {
+            physics.gravity = [0, -gravity, 0]
+        }
+        world.root.components.set(physics)
         guard let bundle = track.bundle else { throw TrackBundleError.missing("course bundle") }
         let courseURL = try bundle.file(bundle.manifest.course)
         let course = try await Entity(contentsOf: courseURL)
