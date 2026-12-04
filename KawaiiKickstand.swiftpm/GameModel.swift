@@ -293,6 +293,7 @@ final class GameModel {
             itemWorld?.tick(dt, field: riders, world: world)
         }
 
+        world.mudSplash?.update(dt)
         for (i, (r, e)) in zip(riders, world.riders).enumerated() {
             let pos = e.body.position(relativeTo: nil)
             if phase == .racing && r.finishTime == nil { r.elapsed += dt; r.lapTime += dt }
@@ -352,6 +353,15 @@ final class GameModel {
                 } else if grounded && !track.falls && off {
                     frontShoulder = 1
                     rearShoulder = 1
+                }
+            }
+            e.mudSprayCooldown = max(0, e.mudSprayCooldown - dt)
+            if grounded && inMud && actual > 2 && e.mudSprayCooldown == 0, let spray = world.mudSplash {
+                let axle = e.facing.convert(position: e.rearAxle, to: world.root)
+                let contact = track.locate(axle.x, axle.z)
+                if track.isMud(at: contact) {
+                    spray.spray(at: [axle.x, contact.y + 0.055, axle.z], velocity: e.velocity)
+                    e.mudSprayCooldown = 0.05
                 }
             }
             let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded,
