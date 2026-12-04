@@ -220,8 +220,9 @@ final class GameModel {
         let input = readControls()
 
         if phase == .countdown {
-            if let launch = grid.tick(gas: input.gas, dt: dt) {
-                if launch > 0 { riders[0].boost = launch; riders[0].boostTier = 1 }
+            let launch = riders[0].usesReferenceDrive ? grid.tickReference(gas: input.gas) : grid.tick(gas: input.gas, dt: dt)
+            if let launch {
+                if launch > 0 { riders[0].rocketStart(duration: launch) }
                 if launch < 0 { riders[0].stall = -launch }
                 phase = .racing
             }
@@ -286,7 +287,7 @@ final class GameModel {
             }
 
             if phase == .racing, r.finishTime == nil, !c.brake, r.stun <= 0,
-               r.boost <= 0, r.turbo <= 0, let previous = r.previousPhysicsPosition,
+               !r.isBoosting, let previous = r.previousPhysicsPosition,
                track.file.rampLips?.contains(where: { $0.crossed(from: previous, to: pos) }) == true {
                 r.boost = 0.24
                 r.boostTier = 0
@@ -294,7 +295,7 @@ final class GameModel {
             }
             r.previousPhysicsPosition = pos
 
-            let wasBoosting = r.boost > 0
+            let wasBoosting = r.isBoosting
             var grounded = false
             if r.usesReferenceDrive && (c.drift || r.driftHeld) {
                 let origin = pos + SIMD3<Float>(0, RiderEntity.radius, 0)
@@ -303,7 +304,7 @@ final class GameModel {
                 grounded = (hit?.normal.y ?? 0) > 0.6
             }
             let hop = r.drive(c, dt: dt, off: off, groundSpeed: actual * sqrt(1 + r.grade * r.grade), grounded: grounded)
-            if r.isPlayer && phase == .racing && !wasBoosting && r.boost > 0 { audio.play(.driftBoost) }
+            if r.isPlayer && phase == .racing && !wasBoosting && r.isBoosting { audio.play(.driftBoost) }
             var v = e.velocity
             let horizontal = r.speed / sqrt(1 + r.grade * r.grade)
             if hop {
@@ -397,7 +398,7 @@ final class GameModel {
         let f = min(1, player.speed / 36)
         let fwd = SIMD3<Float>(sin(heading), 0, -cos(heading))
         let onGrid = phase == .countdown
-        let follow: Float = onGrid ? 10.8 : 4.55 + f * 1.25 + ((player.boost > 0 || player.turbo > 0) ? 0.85 : 0)
+        let follow: Float = onGrid ? 10.8 : 4.55 + f * 1.25 + (player.isBoosting ? 0.85 : 0)
         var eye = body - fwd * follow + [0, onGrid ? 4.6 : 2.35 + f * 0.25, 0]
         eye.y = max(eye.y, track.locate(eye.x, eye.z).y + 1.55)
         let lookOffset = fwd * (onGrid ? 0.6 : 4.8 + 3 * f) + [0, 1.05, 0]
@@ -429,9 +430,13 @@ final class GameModel {
         h.lap = min(lapsToWin, player.laps + 1)
         if phase == .countdown {
             h.countdown = "\(Int(ceil(grid.countdown - 1e-6)))"
-            let early = (grid.pressAt ?? 0) > rocketEarly
-            let ready = grid.countdown <= rocketEarly && grid.countdown >= rocketLate
-            h.launchHint = early ? "TOO EARLY · RELEASE GAS" : ready ? "PRESS AND HOLD GAS" : grid.countdown > rocketEarly ? "WAIT FOR 2" : "RACE START"
+            if player.usesReferenceDrive {
+                h.launchHint = grid.rocketWindowOpen ? "PRESS GAS NOW" : "TIME GAS JUST BEFORE GO"
+            } else {
+                let early = (grid.pressAt ?? 0) > rocketEarly
+                let ready = grid.countdown <= rocketEarly && grid.countdown >= rocketLate
+                h.launchHint = early ? "TOO EARLY · RELEASE GAS" : ready ? "PRESS AND HOLD GAS" : grid.countdown > rocketEarly ? "WAIT FOR 2" : "RACE START"
+            }
         } else if grid.notice > 0 {
             h.countdown = "GO!"
             h.launchHint = grid.launch == "boost" ? "ROCKET START" : grid.launch == "stall" ? "BURNOUT · TOO EARLY" : "NORMAL START"
@@ -440,6 +445,13 @@ final class GameModel {
         let off = player.distance > track.halfWidth
         if player.falling > 0 { h.status = "OFF THE EDGE · RETURNING" }
         else if player.rescue > 0 { h.status = "BACK ON TRACK" }
+        else if let effect = player.referenceEffect {
+            switch effect {
+            case .mini: h.status = "MINI-TURBO"; h.statusRGB = driftTiers[0].rgb
+            case .rocket: h.status = "ROCKET START"
+            case .turbo: h.status = "TURBO"
+            }
+        }
         else if player.boost > 0 { h.status = off ? "RUNOFF · DRIFT BOOST" : (player.boostTier > 0 ? driftTiers[player.boostTier - 1].name : "BOOST"); h.statusRGB = player.boostTier > 0 ? driftTiers[player.boostTier - 1].rgb : nil }
         else if tier > 0 && player.drifting { h.status = "\(driftTiers[tier - 1].name) READY · RELEASE DRIFT"; h.statusRGB = driftTiers[tier - 1].rgb }
         else if player.drifting && player.usesReferenceDrive { h.status = "COUNTERSTEER · \(player.referenceDrift.stage)/2" }
