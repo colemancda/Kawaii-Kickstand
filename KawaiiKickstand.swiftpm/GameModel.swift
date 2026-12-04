@@ -17,7 +17,11 @@ struct HUDState {
     var status = ""
     var statusRGB: SIMD3<Double>? = nil
     var dots: [SIMD2<Float>] = []
-    var items: [String] = []
+    var item: RaceItem?
+    var rolling = false, deployed = 0
+    var activeItem: RaceItem?
+    var flaskFraction: Float = 0
+    var fieldCount = RaceGrid.slots.count
 }
 
 @MainActor
@@ -54,9 +58,9 @@ final class GameModel {
     @ObservationIgnored private var hudClock: Float = 0
     @ObservationIgnored var raceSubscriptions: [EventSubscription] = []
     @ObservationIgnored private var raceGeneration = 0
-    @ObservationIgnored private var itemWorld: RaceItems?
+    @ObservationIgnored private(set) var itemWorld: RaceItems?
     @ObservationIgnored private var itemKey = false
-    @ObservationIgnored private var swapKey = false
+    @ObservationIgnored var touchItemAim: Float = 0
     @ObservationIgnored private var controllerState = ControllerInputState()
     @ObservationIgnored private weak var activeController: GCController?
 
@@ -64,6 +68,7 @@ final class GameModel {
     func pollController() {
         let connected = GCController.controllers().filter { $0.extendedGamepad != nil }
         if let activeController, !connected.contains(where: { $0 === activeController }) {
+            if controllerState.sample.item { itemInput(false, aim:0) }
             self.activeController = nil
             _ = controllerState.update(connected: false)
             usingController = false
@@ -77,7 +82,7 @@ final class GameModel {
                                     pullBack: max(0, -pad.leftThumbstick.yAxis.value),
                                     drift: pad.buttonA.isPressed,
                                     item: pad.buttonX.isPressed,
-                                    swap: pad.buttonY.isPressed,
+                                    aim: pad.leftThumbstick.yAxis.value,
                                     menu: pad.buttonMenu.isPressed)
         }
         if activeController == nil {
@@ -105,20 +110,45 @@ final class GameModel {
         } else if events.confirm && phase == .paused {
             togglePause()
         }
-        if events.item { useItem() }
-        if events.swap { swapItems() }
+        if events.item { itemInput(true, aim: sample.aim) }
+        if events.releaseItem { itemInput(false, aim: sample.aim) }
     }
 
-    private enum ItemAction { case use, swap }
-    @ObservationIgnored private var itemActions: [ItemAction] = []
-
-    func useItem() {
-        if phase == .racing { itemActions.append(.use) }
+    @ObservationIgnored private var itemActions: [(down: Bool, aim: Float)] = []
+    func itemInput(_ down: Bool, aim: Float) {
+        if phase == .racing { itemActions.append((down,aim)) }
     }
 
-    func swapItems() {
-        if phase == .racing { itemActions.append(.swap) }
+    #if DEBUG
+    var showcaseItem: RaceItem = .cone
+    var showcaseRank = 1
+    func showcase(collision: Bool) {
+        guard let world, let itemWorld, phase == .racing else { return }
+        let player = riders[0]
+        for (i,r) in riders.enumerated() {
+            let rank = i == 0 ? showcaseRank : i >= showcaseRank ? i+1 : i
+            let s = world.track.start + Float(9-rank)*9 + 40
+            let point = world.track.point(s)
+            r.resetDrive(); r.laps = 0; r.s = s; r.heading = point.heading; r.nextGate = 1
+            r.stun = 0; r.rescue = 0; r.spin = 0; r.shrink = 0; r.starfruit = 0; r.phaseTicks = 0; r.flask = 0
+            world.riders[i].place(at:point.position+[0,0.02,0],heading:point.heading)
+            world.riders[i].velocity = .zero
+        }
+        itemWorld.clearActors()
+        player.roulette = 0; player.item = nil
+        let kind = showcaseItem.base
+        if collision && [.cone,.crate,.green,.red,.blue].contains(kind) {
+            _ = itemWorld.spawn(kind,owner:1,motion:.planted,position:world.riders[0].body.position+[0,0.47,0],world:world)
+        } else {
+            itemWorld.pickup(player,rank:showcaseRank,forced:showcaseItem)
+            if collision {
+                player.roulette = 0
+                itemWorld.input(0,down:true,aim:0,field:riders,world:world)
+                _ = itemWorld.spawn(.green,owner:1,motion:.planted,position:world.riders[0].body.position+[0,0.47,0],world:world)
+            }
+        }
     }
+    #endif
 
     var playerKey: GarageKey { GarageKey(rider: riderChoice, ride: rideID) }
     var rideOptions: [RideSpec] { rides.filter { riderChoice == .boy || $0.girlModel != nil } }
@@ -130,7 +160,7 @@ final class GameModel {
 
     @ObservationIgnored private lazy var audio = RaceAudio()
 
-    func start() {
+    func start(lineup: [(GarageKey, Int)]? = nil) {
         pendingHop = false
         audio.stop()
         raceGeneration += 1
@@ -142,7 +172,7 @@ final class GameModel {
         itemActions.removeAll()
         world = nil
         let player = Rider(id: "player", isPlayer: true, garage: playerKey, paint: playerKey.spec.paintable ? paint : 0)
-        let rivals = rivalGarage(excluding: playerKey).enumerated().map { i, pick in Rider(id: "rival-\(i + 1)", isPlayer: false, garage: pick.0, paint: pick.1) }
+        let rivals = (lineup ?? rivalGarage(excluding: playerKey, paint: player.paint)).enumerated().map { i, pick in Rider(id: "rival-\(i + 1)", isPlayer: false, garage: pick.0, paint: pick.1) }
         let field = [player] + rivals
         Task { @MainActor in
             do {
@@ -159,15 +189,15 @@ final class GameModel {
 
     private func setUp(_ field: [Rider], world: RaceWorld) {
         let track = world.track
-        let lanes: [Float] = [0, 2.6, -2.6, 2.6], behind: [Float] = [0, 1.55, 3.15, 4.75]
+        let gridSlots = RaceGrid.slots
         for (i, r) in field.enumerated() {
-            r.lane = lanes[i]; r.homeLane = lanes[i]
-            let p = track.point(track.start - behind[i], lanes[i])
-            r.heading = p.heading; r.s = wrap(track.start - behind[i], track.length); r.safeS = r.s
+            r.lane = gridSlots[i].lane; r.homeLane = gridSlots[i].lane
+            let p = track.point(track.start - gridSlots[i].behind, gridSlots[i].lane)
+            r.heading = p.heading; r.s = wrap(track.start - gridSlots[i].behind, track.length); r.safeS = r.s
         }
         riders = field
         itemWorld = RaceItems(world: world, audio: audio)
-        itemKey = false; swapKey = false
+        itemKey = false
         grid = StartGrid()
         outline = track.outline()
         self.world = world
@@ -247,16 +277,15 @@ final class GameModel {
         if phase == .racing {
             if let kb = GCKeyboard.coalesced?.keyboardInput {
                 let e = kb.button(forKeyCode: .keyE)?.isPressed ?? false
-                let q = kb.button(forKeyCode: .keyQ)?.isPressed ?? false
-                if e && !itemKey { useItem() }; if q && !swapKey { swapItems() }
-                itemKey = e; swapKey = q
+                if e != itemKey {
+                    let up = kb.button(forKeyCode: .upArrow)?.isPressed == true
+                    let down = kb.button(forKeyCode: .downArrow)?.isPressed == true
+                    itemInput(e, aim: up ? 1 : down ? -1 : 0)
+                    itemKey = e
+                }
             }
             for action in itemActions {
-                switch action {
-                case .use: itemWorld?.use(0, brake: input.brake, field: riders, world: world)
-                case .swap:
-                    if let player = riders.first, player.items.count == 2 { player.items.swapAt(0, 1) }
-                }
+                itemWorld?.input(0,down:action.down,aim:action.aim,field:riders,world:world)
             }
             itemActions.removeAll(keepingCapacity: true)
             itemWorld?.tick(dt, field: riders, world: world)
@@ -355,13 +384,13 @@ final class GameModel {
     private func finish(winner: Int) {
         phase = .finished
         audio.play(.finish)
-        let place = standings().firstIndex { $0 === riders[0] }.map { $0 + 1 } ?? 4
+        let place = standings().firstIndex { $0 === riders[0] }.map { $0 + 1 } ?? riders.count
         if winner == 0 {
             resultTitle = "You win!"
             resultDetail = "Three laps in \(formatTime(riders[0].elapsed))."
         } else {
             resultTitle = "Rival wins."
-            resultDetail = "Position \(place) of 4 when the winner finished."
+            resultDetail = "Position \(place) of \(riders.count) when the winner finished."
         }
     }
 
@@ -389,6 +418,8 @@ final class GameModel {
             if r.falling > 0 {
                 let t = 1 - r.falling / track.fallDelay
                 e.bank.orientation *= simd_quatf(angle: 5*t, axis: [0.8,0.2,0.56])
+            } else if r.spin > 0 {
+                e.bank.orientation *= simd_quatf(angle: Float(r.spin) * .pi / 15, axis: [0,1,0])
             } else if r.burningOut {
                 e.bank.orientation *= simd_quatf(angle: r.burnoutAngle, axis: [0,1,0])
             } else if r.tumbling {
@@ -480,7 +511,13 @@ final class GameModel {
         else if off { h.status = "RUNOFF · GRIP REDUCED" }
         else if !player.valid { h.status = "LAP INVALID · REJOIN TRACK" }
         if let itemWorld, itemWorld.noteTime > 0, h.status.isEmpty { h.status = itemWorld.note }
-        h.items = player.items.map(\.label)
+        let held = itemWorld?.carried(0) ?? []
+        h.deployed = held.count
+        h.activeItem = held.first?.kind
+        h.rolling = player.roulette > 0
+        h.item = h.rolling ? RaceItem.allCases[(player.roulette / 3) % RaceItem.allCases.count] : player.item
+        h.flaskFraction = Float(player.flask)/600
+        h.fieldCount = riders.count
         h.dots = world.riders.map { let p = $0.body.position(relativeTo: nil); return SIMD2(p.x, p.z) }
         hud = h
     }
