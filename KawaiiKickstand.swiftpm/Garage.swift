@@ -49,13 +49,18 @@ let paintOptions: [(name: String, color: UIColor?)] = [
     ("Pearl", UIColor(red: 0.95, green: 0.93, blue: 0.90, alpha: 1)),
 ]
 
-/// Three rivals draw distinct pairings, never the player's exact one; paintable bikes get a random paint.
-func rivalGarage(excluding player: GarageKey) -> [(GarageKey, Int)] {
-    var pool = GarageKey.all.filter { $0 != player }.shuffled()
-    var picks: [(GarageKey, Int)] = []
-    for _ in 0..<3 {
-        let key = pool.removeFirst()
-        picks.append((key, key.spec.paintable ? Int.random(in: 1..<paintOptions.count) : 0))
+enum RaceGrid {
+    static let slots: [(lane: Float, behind: Float)] = (0..<8).map { i in
+        (i == 0 ? 0 : (i.isMultiple(of: 2) ? -2.6 : 2.6), Float(i) * 1.6)
     }
-    return picks
+}
+
+func rivalGarage(excluding player: GarageKey, paint: Int = 0) -> [(GarageKey, Int)] {
+    let options = GarageKey.all.flatMap { key in
+        (key.spec.paintable ? Array(paintOptions.indices) : [0]).map { (key, $0) }
+    }.filter { $0.0 != player || $0.1 != paint }.shuffled()
+    var seen = Set<GarageKey>()
+    let distinct = options.filter { seen.insert($0.0).inserted }
+    let rest = options.filter { choice in !distinct.contains { $0.0 == choice.0 && $0.1 == choice.1 } }
+    return Array((distinct + rest).prefix(RaceGrid.slots.count - 1))
 }
