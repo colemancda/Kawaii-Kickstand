@@ -127,7 +127,8 @@ struct TouchControls: View {
                         }.foregroundStyle(.white).frame(width: 65, height: 65)
                             .background(panel, in: Circle()).overlay(Circle().stroke(cyan.opacity(0.45), lineWidth: 1.5))
                     }.disabled(game.hud.items.isEmpty).opacity(game.hud.items.isEmpty ? 0.55 : 1)
-                    hold("arrow.down", "BRAKE") { game.touchBrake = $0 }
+                    HoldButton(icon: "arrow.down", label: "BRAKE", size: 74, onChange: { game.touchBrake = $0 },
+                               onPull: { game.touchPullBack = clampf(Float($0 / 24), 0, 1) })
                     hold("wind", "DRIFT") { game.touchDrift = $0 }
                     hold("arrow.up", "GAS", big: true) { game.touchGas = $0 }
                 }
@@ -146,6 +147,7 @@ struct HoldButton: View {
     let label: String
     let size: CGFloat
     let onChange: (Bool) -> Void
+    var onPull: ((CGFloat) -> Void)?
     @State private var pressed = false
 
     var body: some View {
@@ -159,8 +161,12 @@ struct HoldButton: View {
         .overlay(Circle().stroke(cyan.opacity(0.45), lineWidth: 1.5))
         .contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { _ in if !pressed { pressed = true; onChange(true) } }
-            .onEnded { _ in pressed = false; onChange(false) })
+            .onChanged { drag in
+                if !pressed { pressed = true; onChange(true) }
+                onPull?(drag.translation.height)
+            }
+            .onEnded { _ in pressed = false; onChange(false); onPull?(0) })
+        .onDisappear { if pressed { pressed = false; onChange(false); onPull?(0) } }
     }
 }
 
@@ -190,6 +196,8 @@ struct MenuCard: View {
                     HStack { Text("Start race").fontWeight(.heavy); Spacer(); Image(systemName: "arrow.right") }
                         .padding(14).frame(maxWidth: .infinity).foregroundStyle(.black).background(lime, in: RoundedRectangle(cornerRadius: 8))
                 }
+                Text("At low speed, hold gas and brake to pivot with steering. Reverse by sliding Brake down, holding R, or holding LT and pulling the stick back.")
+                    .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
                 Text("Controller: Left stick steer · RT gas · LT brake · A drift/start · X item · Y swap · Menu pause")
                     .font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
                 Text("Keyboard: W/↑ gas · S/↓ brake · A D/← → steer · Space drift · E item · Q swap").font(mono(10, .medium)).foregroundStyle(.white.opacity(0.6))
