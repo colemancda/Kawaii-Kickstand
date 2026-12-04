@@ -143,6 +143,19 @@ final class Track {
         return Location(s: s, heading: p.heading, distance: sqrt(best), lateral: lateral, y: p.position.y)
     }
 
+    /// Fraction of a tyre footprint outside the racing surface. Sample both sides
+    /// in bike space so crossing the edge at an angle also separates the axles.
+    func shoulderCoverage(at axle: SIMD3<Float>, right: SIMD2<Float>) -> Float {
+        let halfWidthOfTyre: Float = 0.12
+        let offset = right * halfWidthOfTyre
+        let leftEdge = locate(axle.x - offset.x, axle.z - offset.y).distance - halfWidth
+        let rightEdge = locate(axle.x + offset.x, axle.z + offset.y).distance - halfWidth
+        let outside = max(leftEdge, rightEdge), inside = min(leftEdge, rightEdge)
+        if outside <= 0 { return 0 }
+        if inside >= 0 { return 1 }
+        return outside / (outside - inside)
+    }
+
     /// Plan-view outline for the minimap.
     func outline(step: Int = 6) -> [SIMD2<Float>] { stride(from: 0, to: pts.count, by: step).map { SIMD2(pts[$0].x, pts[$0].z) } }
 }
