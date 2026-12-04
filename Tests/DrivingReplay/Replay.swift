@@ -13,9 +13,14 @@ import Metal
         let maneuver: Rider.Maneuver
         let tumbling: Bool
         let combo: Bool
+        let item: RaceItem?
+        let roulette: Int
+        let phaseTicks: Int
+        let defenses: Int
     }
 
     @MainActor static func main() async throws {
+        if CommandLine.arguments.contains("--grand-prix") { try await GrandPrix.run(); return }
         verifyRecovery()
         verifyManeuvers()
         verifyGarageProfiles()
@@ -35,7 +40,8 @@ import Metal
             for (index, pair) in zip(reference, replay).enumerated() {
                 let (a, b) = pair
                 precondition(a.driftStage == b.driftStage && a.sliding == b.sliding && a.boost == b.boost &&
-                             a.maneuver == b.maneuver && a.tumbling == b.tumbling && a.combo == b.combo)
+                             a.item == b.item && a.roulette == b.roulette && a.phaseTicks == b.phaseTicks && a.defenses == b.defenses &&
+                             a.maneuver == b.maneuver && a.tumbling == b.tumbling && a.combo == b.combo, "Rule state diverged at tick \(index+1), \(rate) Hz, controller \(controller), items \(String(describing:a.item))/\(String(describing:b.item))")
                 precondition(a.phase == b.phase && simd_distance(a.position, b.position) < 0.001 &&
                              simd_distance(a.velocity, b.velocity) < 0.001, "Diverged at tick \(index + 1), \(rate) Hz")
             }
@@ -479,7 +485,8 @@ import Metal
         game.courseID = "meadow"
         game.selectRider(key.rider)
         game.rideID = key.ride
-        game.start()
+        let field = GarageKey.all.flatMap { ride in (ride.spec.paintable ? [0,1,2,3] : [0]).map { (ride,$0) } }
+        game.start(lineup:Array(field.filter { $0.0 != key || $0.1 != 0 }.prefix(7)))
         while game.phase == .loading { try await Task.sleep(nanoseconds: 10_000_000) }
         guard let world = game.world else { fatalError(game.loadError ?? "Load failed") }
         renderer.entities.append(world.root)
@@ -507,11 +514,17 @@ import Metal
                     game.touchPullBack = (650..<690).contains(tick) ? 1 : 0
                 }
                 let driver = game.riders[0]
+                if tick == 181 {
+                    game.itemWorld?.random = { _ in 0 }
+                    game.itemWorld?.pickup(driver,rank:1,forced:.bunny)
+                }
+                let itemDown = tick == 231 || tick == 310
+                if !controller && (itemDown || tick == 232 || tick == 311) { game.itemInput(itemDown,aim:0) }
                 if tick == 721 { driver.hit(by: .red) }
                 if (721...730).contains(tick) { game.touchGas = ((tick - 721) / 2).isMultiple(of: 2) }
                 if controller {
                     game.applyControllerSample(ControllerSample(steer: game.touchSteer, gas: game.touchGas,
-                        brake: game.touchBrake, pullBack: game.touchPullBack, drift: game.touchDrift))
+                        brake: game.touchBrake, pullBack: game.touchPullBack, drift: game.touchDrift, item:itemDown))
                     game.touchGas = false
                     game.touchDrift = false
                     game.touchBrake = false
@@ -536,7 +549,8 @@ import Metal
                 if tick == 839 { precondition(!driver.tumbling && driver.speed > 1) }
                 samples.append(Sample(position: rider.body.position, velocity: rider.velocity, phase: game.phase,
                     driftStage: driver.referenceDrift.stage, sliding: driver.drifting, boost: driver.referenceEffect,
-                    maneuver: driver.maneuver, tumbling: driver.tumbling, combo: driver.throttleComboActive))
+                    maneuver: driver.maneuver, tumbling: driver.tumbling, combo: driver.throttleComboActive,
+                    item:driver.item,roulette:driver.roulette,phaseTicks:driver.phaseTicks,defenses:game.itemWorld?.carried(0).count ?? 0))
             }
         }
         defer { subscription.cancel() }
