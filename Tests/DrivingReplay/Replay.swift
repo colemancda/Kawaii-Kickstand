@@ -10,6 +10,7 @@ import Metal
     }
 
     @MainActor static func main() async throws {
+        verifyManeuvers()
         verifyGarageProfiles()
         try verifyCornering()
         verifyDriveBands()
@@ -34,7 +35,36 @@ import Metal
             _ = try await run(rate: 60, key: key)
         }
         print("Verified all six rider and vehicle combinations.")
-        print("Matched 540 solver steps at 30, 60, and 120 Hz.")
+        print("Matched 720 solver steps at 30, 60, and 120 Hz.")
+    }
+
+    static func verifyManeuvers() {
+        let rider = Rider(id: "low-speed", isPlayer: true, garage: GarageKey(rider: .girl, ride: "bike"), paint: 0)
+        func step(_ c: Controls, speed: Float = 0, grounded: Bool = true) {
+            rider.drive(c, dt: 1.0 / 60, off: false, groundSpeed: speed, grounded: grounded)
+        }
+        let pivot = Controls(steer: 1, gas: true, brake: true)
+        let reverse = Controls(steer: 1, brake: true, pullBack: 1)
+        step(pivot, speed: 12)
+        precondition(rider.maneuver == .forward)
+        step(reverse, speed: 8)
+        precondition(rider.maneuver == .forward)
+        step(reverse, grounded: false)
+        precondition(rider.maneuver == .forward)
+        for _ in 0..<60 { step(pivot) }
+        precondition(rider.maneuver == .pivot && rider.speed == 0 && rider.heading > 1)
+        let facing = rider.heading
+        for _ in 0..<20 { step(reverse, speed: rider.speed) }
+        precondition(rider.maneuver == .reverse && rider.signedSpeed < 0 && rider.heading < facing)
+        step(Controls(brake: true, pullBack: 0.7), speed: rider.speed)
+        precondition(rider.maneuver == .reverse)
+        step(Controls(brake: true, pullBack: 0.5), speed: rider.speed)
+        precondition(rider.maneuver == .forward && rider.speed == 0)
+        step(Controls(brake: true))
+        precondition(rider.maneuver == .forward)
+        step(reverse)
+        rider.resetDrive()
+        precondition(rider.maneuver == .forward && rider.signedSpeed == 0)
     }
 
     static func verifyGarageProfiles() {
@@ -319,9 +349,11 @@ import Metal
         var tick = 0
         var samples: [Sample] = []
         var sawReleaseBoost = false
+        var pivotOrigin = SIMD3<Float>.zero
+        var pivotForward = SIMD3<Float>.zero
         let subscription = renderer.subscribe(to: PhysicsSimulationEvents.WillSimulate.self, on: world.root) { event in
             MainActor.assumeIsolated {
-                guard tick < 540 else { return }
+                guard tick < 720 else { return }
                 precondition(abs(event.deltaTime - 1/60.0) < 0.000001)
                 tick += 1
                 game.touchGas = tick >= 181 && tick < 490
@@ -330,16 +362,31 @@ import Metal
                 game.touchSteer = holding ? (counter ? 0.55 : -0.45) : 0
                 game.touchDrift = holding
                 game.touchBrake = tick >= 490
+                if tick >= 610 {
+                    game.touchGas = tick < 650 || tick >= 695
+                    game.touchBrake = tick < 695
+                    game.touchSteer = tick < 650 ? 1 : 0
+                    game.touchPullBack = (650..<690).contains(tick) ? 1 : 0
+                }
                 game.stepPhysics(Float(event.deltaTime))
                 let rider = world.riders[0]
+                let forward = rider.facing.orientation.act(SIMD3<Float>(0, 0, -1))
+                if tick == 610 { pivotOrigin = rider.body.position; pivotForward = forward }
+                if tick == 649 {
+                    precondition(simd_distance(rider.body.position, pivotOrigin) < 0.15)
+                    precondition(simd_dot(forward, pivotForward) < 0.8)
+                }
+                if tick == 688 { precondition(simd_dot(rider.velocity, forward) < -3) }
+                if tick == 691 { precondition(abs(simd_dot(rider.velocity, forward)) < 0.05) }
+                if tick == 719 { precondition(simd_dot(rider.velocity, forward) > 0.1) }
                 if tick == 280 { precondition(rider.velocity.y > 3, "Grounded press must launch the bike") }
                 if (345..<374).contains(tick) && game.hud.status == "MINI-TURBO" { sawReleaseBoost = true }
                 samples.append(Sample(position: rider.body.position, velocity: rider.velocity, phase: game.phase))
             }
         }
         defer { subscription.cancel() }
-        for _ in 0..<Int(rate * 11) {
-            if tick == 540 { break }
+        for _ in 0..<Int(rate * 13) {
+            if tick == 720 { break }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 do {
                     try renderer.updateAndRender(deltaTime: 1/rate, cameraOutput: output) { _ in continuation.resume() }
@@ -347,7 +394,7 @@ import Metal
             }
             game.updatePresentation(Float(1/rate))
         }
-        precondition(tick == 540, "Physics clock stopped before replay completed")
+        precondition(tick == 720, "Physics clock stopped before replay completed")
         precondition(sawReleaseBoost, "Missing boost after landing and charging")
         game.quitToMenu()
         return samples
