@@ -45,6 +45,7 @@ struct ReferenceDrive {
     }
 
     private var previousGroundSpeed: Float = 0
+    private var turnLoss: Float = 0
     private var brakePressure: Float = 0
 
     /// Discard stored throttle after a wall or projectile abruptly slows the rider.
@@ -52,7 +53,7 @@ struct ReferenceDrive {
         throttleSpeed = min(throttleSpeed, Self.limit * sqrt(max(0, speed) / top))
     }
 
-    mutating func step(gas: Bool, brake: Bool, grade: Float, groundSpeed: Float, top: Float) -> Float {
+    mutating func step(gas: Bool, brake: Bool, grade: Float, groundSpeed: Float, top: Float, turn: Float = 0, drifting: Bool = false) -> Float {
         if gas {
             let slopeAdjustment = -0.05 * atan(grade) * 180 / Float.pi
             // An increment can cross into the next band during this same update.
@@ -79,7 +80,12 @@ struct ReferenceDrive {
 
         stepBoost()
         let fraction = throttleSpeed / Self.limit
-        let target = top * (fraction * fraction + boostPower * 25 / (Self.limit * Self.limit))
+        // Scale bike steering to a 12-degree cornering angle. Ease the drive
+        // reduction over multiple ticks, including recovery on corner exit.
+        let desiredLoss = abs(turn) * 12 * (drifting ? 0.004 : 0.01)
+        turnLoss += (desiredLoss - turnLoss) * 0.05
+        let appliedLoss = effect == .turbo || effect == .rocket ? 0 : turnLoss
+        let target = top * (1 - appliedLoss) * (fraction * fraction + boostPower * 25 / (Self.limit * Self.limit))
         let next = groundSpeed + (target - groundSpeed) * (Self.friction / 6000)
         if throttleSpeed == 0 && boostPower == 0 && next / top * Self.terminalVelocity <= 0.08 { return 0 }
         return next
