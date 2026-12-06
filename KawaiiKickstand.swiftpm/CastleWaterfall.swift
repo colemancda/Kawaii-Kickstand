@@ -1,6 +1,40 @@
 import RealityKit
 import Metal
 
+/// Optional meshes centered on the waterline, in the cliff's local coordinates.
+@MainActor
+final class WaterfallImpact {
+    private let spray: Entity
+    private let foam: Entity
+    private let rings: [Entity]
+    private var time: Float = 0
+
+    init?(in cliff: Entity) {
+        guard let impact = cliff.findEntity(named: "WaterfallImpact"),
+              let spray = impact.findEntity(named: "Spray"),
+              let foam = impact.findEntity(named: "Froth"),
+              let ring = impact.findEntity(named: "Wave") else { return nil }
+        self.spray = spray
+        self.foam = foam
+        let second = ring.clone(recursive: true)
+        ring.parent?.addChild(second)
+        rings = [ring, second]
+        update(0)
+    }
+
+    func update(_ dt: Float) {
+        time = (time + dt).truncatingRemainder(dividingBy: 12)
+        let phase = time * .pi / 6
+        spray.position = [1.3 * sin(phase * 3), 0.52 * sin(phase * 5), 0]
+        foam.scale = [1 + 0.035 * sin(phase * 7), 1, 1 + 0.13 * cos(phase * 9)]
+        for (index, ring) in rings.enumerated() {
+            let t = (time / 3 + Float(index) * 0.5).truncatingRemainder(dividingBy: 1)
+            ring.scale = [0.72 + 0.42 * t, 1, 0.25 + 0.75 * t]
+            ring.components.set(OpacityComponent(opacity: 0.7 * sin(.pi * t)))
+        }
+    }
+}
+
 /// A curved sheet attached to the castle in model space. Its texture repeats
 /// along the stream while the lip stays fixed to the grassy shelf.
 @MainActor
