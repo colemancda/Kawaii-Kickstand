@@ -139,6 +139,7 @@ final class RaceWorld {
     let sky = Entity()
     let track: Track
     private(set) var waterfalls: [CastleWaterfall] = []
+    private var waterfallImpacts: [WaterfallImpact] = []
     private var windmillRotors: [Entity] = []
     private var windmillAngle: Float = 0
     var riders: [RiderEntity] = []
@@ -147,6 +148,7 @@ final class RaceWorld {
 
     func updateScenery(_ dt: Float) {
         for waterfall in waterfalls { waterfall.update(dt) }
+        for impact in waterfallImpacts { impact.update(dt) }
         guard !windmillRotors.isEmpty else { return }
         // Six revolutions per minute around the authored local shaft.
         windmillAngle = (windmillAngle + dt * .pi / 5).truncatingRemainder(dividingBy: 2 * .pi)
@@ -209,6 +211,9 @@ final class RaceWorld {
                 let width = placement.widthScale ?? 1
                 object.scale = SIMD3(scale * width, scale, scale * width)
                 if let waterTexture {
+                    if let impact = WaterfallImpact(in: object) {
+                        world.waterfallImpacts.append(impact)
+                    }
                     for source in sources {
                         let fall = try CastleWaterfall(source: source, texture: waterTexture)
                         object.addChild(fall.entity)
