@@ -3787,6 +3787,20 @@
           "rotationY": 0
         }
       ]
+    },
+    {
+      "model": "assets/sea-arch.usdz",
+      "placements": [
+        {
+          "position": [
+            -325.0,
+            -2,
+            134.0
+          ],
+          "rotationY": 1.45,
+          "scale": 0.5432098765432098
+        }
+      ]
     }
   ],
   "panorama": "horizon.jpg"
